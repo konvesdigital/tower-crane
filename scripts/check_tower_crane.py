@@ -68,7 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import (
     get_shared_config, get_expanded_optin, get_dispatch_optin, materialize_skill_stub,
     HUB_POINTER_IMPORT_LINE, HUB_POINTER_RELPATH, HUB_DISPATCH_RELPATH, HUB_DISPATCH_TEMPLATE,
-    parse_hub_pointer, dead_hook_tools, normalize_crlf, launcher_hint,
+    parse_hub_pointer, dead_hook_tools, normalize_crlf, launcher_hint, missing_template_message,
 )
 from guidance_lib import read_sections, write_section, SECTION_CHECKER
 from registry_lib import parse_registry, effective_scope, host_path, reconcile_scope_floor
@@ -434,6 +434,29 @@ def invoke_literal_python_lint():
         report('PASS', "no bare python/python3 command in procedure prose, templates or script output")
 
 
+def invoke_outer_scaffold_test(config):
+    """A new hub's empty consumers\\, change_requests\\ and design\\ folders must survive git: git does
+    not store empty folders, so the scaffold puts a .gitkeep in each. Without it, a second machine's
+    clone of a hub with no consumers or tickets yet arrives without the folders, and the scripts that
+    (rightly) treat a missing registry or inbox as a broken setup would raise a false alarm."""
+    print()
+    print("--- New outer-hub scaffold: empty folders survive git ---")
+    tmp = Path(tempfile.mkdtemp(prefix='tc_scaffold_'))
+    try:
+        proc = subprocess.run(
+            [config['python_launcher'], str(SHARED_ROOT / 'scripts' / 'setup_machine_preflight.py'),
+             '--new-outer'], cwd=tmp, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        report('PASS' if proc.returncode == 0 else 'FAIL', "--new-outer scaffolds a throwaway hub")
+        subprocess.run(['git', 'add', '-A'], cwd=tmp, capture_output=True)
+        tracked = subprocess.run(['git', 'ls-files'], cwd=tmp, capture_output=True,
+                                 text=True).stdout.replace('\\', '/').splitlines()
+        for name in ('consumers', 'change_requests', 'design'):
+            report('PASS' if f"{name}/.gitkeep" in tracked else 'FAIL',
+                   f"scaffolded {name}\\ is tracked by git (so a clone has it)")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def invoke_duplicate_hook_tests():
     """Pass A: duplicate_hook_tools flags a tool running twice (any command form) and nothing else."""
     print()
@@ -492,7 +515,7 @@ def invoke_rescaffold_test(config, this_host):
     print()
     print("--- Pass A: re-scaffold of an already-connected project ---")
     if not CONSUMERS_DIR.is_dir():
-        print("  [skip] no consumers/ folder.")
+        report('FAIL', missing_template_message(CONSUMERS_DIR, "the re-scaffold test"))
         return
     pick = None
     for f in sorted(CONSUMERS_DIR.glob('*.md')):
@@ -898,7 +921,7 @@ def invoke_reference_scan(config, this_host, consumer_filter, write_guidance_fla
     print("--- Pass B: reference & drift scan ---")
 
     if not CONSUMERS_DIR.is_dir():
-        report('WARN', "No consumers/ folder - nothing to scan.")
+        report('FAIL', missing_template_message(CONSUMERS_DIR, "the reference and drift scan"))
         return
     files = sorted(CONSUMERS_DIR.glob('*.md'))
     if consumer_filter:
@@ -1253,6 +1276,7 @@ def main():
         invoke_duplicate_hook_tests()
         invoke_crlf_comparison_tests()
         invoke_launcher_tests(config)
+        invoke_outer_scaffold_test(config)
         invoke_literal_python_lint()
     if not args.skip_reference:
         invoke_reference_scan(config, this_host, args.consumer, args.write_guidance, head_sha, today)

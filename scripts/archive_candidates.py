@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from resume_digest import split_sections  # noqa: E402
+from config_lib import missing_template_message  # noqa: E402
 
 ENTRY_STYLES = [
     re.compile(r'^(?:\*\*|### )\d{4}-\d{2}-\d{2}'),   # **2026-10-07 - title:** / ### 2026-10-07
@@ -109,8 +110,8 @@ def main():
     try:
         lines = prog.read_text(encoding='utf-8').splitlines()
     except OSError:
-        print(f'[ABSENT] {prog} not readable - nothing to archive.')
-        return 0
+        print(missing_template_message(prog, "the archive scan"))
+        return 1
 
     secs = {}
     for text, s, e in split_sections(lines):

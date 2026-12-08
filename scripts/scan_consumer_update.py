@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import (
-    get_shared_config, get_dispatch_optin, materialize_skill_stub, _LEADING_COMMENT_RE,
+    get_shared_config, get_dispatch_optin, materialize_skill_stub, _LEADING_COMMENT_RE, require_outer_dir,
     merge_bash_allowlist, dead_hook_tools, strip_dead_hooks,
     find_block_region, render_claude_md_block, load_exceptions, save_exceptions,
     TC_IN_USE_HEADING, WORKFLOW_HEADING, DISCONNECTED_HEADING, HUB_POINTER_IMPORT_LINE,
@@ -74,8 +74,7 @@ def find_private_registration(cfg, project_root):
     `private_opted_in:` tool names, found by matching its hosts.<this host>.path against
     consumers\\*.md (registry_lib.host_path). Both empty if this project isn't registered yet, or
     no registry entry's host path resolves to project_root."""
-    if not CONSUMERS_DIR.is_dir():
-        return set(), set()
+    require_outer_dir(CONSUMERS_DIR, "looking up this project's registry entry")
     host_id = cfg.get('host_id')
     resolved = project_root.resolve()
     for f in sorted(CONSUMERS_DIR.glob('*.md')):

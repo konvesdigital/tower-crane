@@ -28,7 +28,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import get_shared_config, commit_consumer_changes, fix_hub_pointer
+from config_lib import get_shared_config, commit_consumer_changes, fix_hub_pointer, require_outer_dir
 from check_tower_crane import parse_registry, CONSUMERS_DIR
 from registry_lib import host_path, reconcile_scope_floor
 from scan_consumer_update import (
@@ -42,8 +42,7 @@ SHARED_ROOT = Path(__file__).resolve().parent.parent  # toolkit\
 
 
 def local_consumers(this_host, consumer_filter=None):
-    if not CONSUMERS_DIR.is_dir():
-        return []
+    require_outer_dir(CONSUMERS_DIR, "listing the registered consumers")
     out = []
     for f in sorted(CONSUMERS_DIR.glob('*.md')):
         if consumer_filter and f.stem != consumer_filter:

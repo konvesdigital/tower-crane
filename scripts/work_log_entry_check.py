@@ -4,8 +4,9 @@ work_log_entry_check.py - checks the NEWEST Work Log entry in project_progress.m
 entry template `checkpoint` step 1 defines, and flags DONE/REMOVED/BUILT/DROPPED in Current
 Status and Next Up. Also scans the WHOLE file for stray control characters (TAB, BEL, a lone
 carriage return, any other non-text byte; a CRLF line ending is fine). Read-only; prints [OK] or
-one [OVER-CAP]/[BAD-HEADER]/[STALE-MARKER]/[CONTROL-CHAR] line per problem. Always exits 0 - a
-warning to fix before committing, never a block.
+one [OVER-CAP]/[BAD-HEADER]/[STALE-MARKER]/[CONTROL-CHAR] line per problem. Exits 0 for every problem in the
+entry - a warning to fix before committing, never a block. A missing project_progress.md is a broken
+setup instead: it prints [MISSING-TEMPLATE-FILE] and exits 1.
 
 The template (what checkpoint step 1 tells the author to write):
   Header line:  **YYYY-MM-DD - <host> / <repo> session (<topic>):** <first sentence of body>
@@ -22,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from resume_digest import split_sections  # noqa: E402
+from config_lib import missing_template_message  # noqa: E402
 from archive_candidates import split_entries  # noqa: E402
 
 MAX_LINES = 10
@@ -63,8 +65,8 @@ def main():
         # return into a line break and hide it from the control-character scan below.
         text = (root / 'project_progress.md').read_bytes().decode('utf-8', errors='replace')
     except OSError:
-        print('[ABSENT] project_progress.md not readable - no entry to check.')
-        return 0
+        print(missing_template_message(root / 'project_progress.md', "the Work Log entry check"))
+        return 1
     lines = text.splitlines()
     problems = control_char_problems(text)
     for text, s, e in split_sections(lines):

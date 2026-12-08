@@ -25,7 +25,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import get_shared_config
+from config_lib import get_shared_config, require_outer_dir
 from guidance_lib import read_sections, write_section, SECTION_BROADCAST, SECTION_CHECKER
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
@@ -71,9 +71,7 @@ def parse_registry_minimal(path):
 
 
 def load_targets(consumer_filter):
-    if not CONSUMERS_DIR.is_dir():
-        print("[WARN] No consumers/ folder - nothing to target.")
-        return []
+    require_outer_dir(CONSUMERS_DIR, "choosing which consumers to broadcast to")
     files = sorted(CONSUMERS_DIR.glob('*.md'))
     if consumer_filter:
         files = [f for f in files if f.stem == consumer_filter]

@@ -269,8 +269,11 @@ def cmd_new_outer(cwd, git_remote_url):
         path.write_text(content, encoding='utf-8')
         written.append(name)
 
+    # A .gitkeep in each: git does not store empty folders, so without it a clone of a hub with no
+    # consumers or tickets yet would arrive without them, and the scripts would call that broken.
     for name in ('consumers', 'change_requests', 'design'):
         (cwd / name).mkdir(exist_ok=True)
+        (cwd / name / '.gitkeep').write_text('', encoding='utf-8')
         written.append(name + '\\')
 
     print(f"[SCAFFOLDED] {cwd}:")

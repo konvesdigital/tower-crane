@@ -30,13 +30,17 @@ Read project_progress.md offset=<A> limit=<B> for the rest]`. Nothing is ever cu
 marker.
 
 Usage: <python_launcher> resume_digest.py --project-root "<absolute project root>" [--max-lines N] [--max-chars N]
-Always exits 0 for a readable project_progress.md (a missing one prints a plain [ABSENT] line).
+Exits 0 for a readable project_progress.md. A missing one is a broken setup, not a normal state: it prints
+[MISSING-TEMPLATE-FILE] and exits 1.
 """
 
 import argparse
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from config_lib import missing_template_message
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent  # toolkit\
 
@@ -53,6 +57,14 @@ LISTED_FIRST_GROUP = 3
 ITEM_BUDGET = 110
 
 # (key, display name, heading-prefix or None = the lowercased display name, required-in-every-tier)
+# What a reader loses when a required section is missing (printed with the notice).
+ABSENT_EFFECT = {
+    'status': "resume's Status line and Status list show '(section absent)'",
+    'next': "resume's Next line and Next list show '(section absent)'",
+    'decs': "the digest has no Decisions table to show",
+    'worklog': "the newest-entry digest and checkpoint's Work Log entry check have nothing to read",
+}
+
 SECTIONS = [
     ('status', 'Current Status', 'current status', True),
     ('focus', 'Current Focus', 'current focus', False),
@@ -211,8 +223,8 @@ def main():
     path = root / 'project_progress.md'
     print("=== resume_digest.py ===")
     if not path.exists():
-        print(f"[ABSENT] {path} does not exist - no progress doc to digest.")
-        return
+        print(missing_template_message(path, "the session-start digest"))
+        sys.exit(1)
     lines = path.read_text(encoding='utf-8').splitlines()
     sections = split_sections(lines)
 
@@ -229,6 +241,9 @@ def main():
     absent_opt = [name for key, name, _p, req in SECTIONS if not req and not found[key]]
     print(f"Sections found: {', '.join(present) if present else '(none)'}")
     print(f"Required sections ABSENT: {', '.join(absent_req) if absent_req else 'none'}")
+    for key, name, _p, req in SECTIONS:
+        if req and not found[key]:
+            print(f"  - {name}: {ABSENT_EFFECT.get(key, 'its content is not shown')}")
     print(f"Optional sections not used by this project: {', '.join(absent_opt) if absent_opt else 'none'}")
     print()
 

@@ -146,6 +146,19 @@ def launcher_hint():
     return '<python_launcher>'
 
 
+def require_outer_dir(path, needed_for):
+    """A folder setup scaffolds in the outer repo (consumers\\, change_requests\\) must exist for the
+    caller to mean anything. Absent: print the standard message and exit 1, because carrying on
+    would report "nothing to do" on a hub that has in fact lost its registry or inbox. An EMPTY
+    folder is fine and is not an error; git does not store empty folders, so a clone of a hub with
+    no entries yet may simply lack the folder, and creating it empty is the whole repair."""
+    if Path(path).is_dir():
+        return
+    print(missing_template_message(path, needed_for))
+    print("  (An empty folder is enough - git does not keep empty folders, so a fresh clone can lack it.)")
+    sys.exit(1)
+
+
 def get_shared_config(shared_root=None):
     """Read config.local.json from the tower_crane repo root. Raises RuntimeError with a clear,
     actionable message if it is missing (the #1 first-run mistake) so a fresh clone gets told

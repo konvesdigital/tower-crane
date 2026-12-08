@@ -40,6 +40,9 @@ OUTER_READERS = [
     ('check_multi_machine.py', []),
     ('check_stale_paths.py', []),
     ('readiness.py', ['--hub']),
+    ('relocate.py', ['--dry-run']),
+    ('update_consumers.py', []),
+    ('broadcast_guidance.py', ['--status']),
 ]
 
 

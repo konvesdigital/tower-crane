@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import (get_shared_config, build_new_cmd_map, build_dispatch_cmd_map,
+from config_lib import (get_shared_config, require_outer_dir, build_new_cmd_map, build_dispatch_cmd_map,
                          apply_hook_command_fixes, fix_skill_stubs, fix_adopted_stub_paths,
                          commit_consumer_changes, fix_hub_pointer, fix_hub_dispatch_wrapper,
                          fix_imports, sync_consumer_repo, ensure_local_read_rule,
@@ -119,7 +119,8 @@ def main():
     if args.dry_run:
         print("MODE        : DRY RUN (no files written)")
 
-    files = sorted(CONSUMERS_DIR.glob('*.md')) if CONSUMERS_DIR.is_dir() else []
+    require_outer_dir(CONSUMERS_DIR, "relocating the registered consumers")
+    files = sorted(CONSUMERS_DIR.glob('*.md'))
     if args.consumer:
         files = [f for f in files if f.stem == args.consumer]
     if not files:
