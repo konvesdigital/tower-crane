@@ -408,6 +408,12 @@ distinct match.
         toolkit repo, not even the trigger wording or the target path.
      6. **Then run the "Adopted Shared Resources" check, below** — every `reference`/`tool` Apply
         ends here, not just the ones that turn out project-defining.
+     7. **Say where it works.** If the entry carries a `Hosts:` block, tell the user in one line
+        which hosts have it (the block's keys). Say that on any other host the skill is installed
+        but the resource is not usable until that host is connected: its next `resume` shows
+        `[HOST-GAP]` with the "Connect it now" option, which needs the real target placed on that
+        host and that host added to the entry's `Hosts:` block (or run "register host"). Make no
+        other claim about what happens on another host.
    - **`insight`** — see "Insights are different" below; never a plain pointer and not a
      lazily-loaded skill stub either in the `reference`/`tool` sense — an insight is content that
      gets consumed into the project, by a destination decided at apply time.

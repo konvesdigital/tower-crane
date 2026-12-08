@@ -101,6 +101,13 @@ item type already uses elsewhere in this platform (a hook's opt-in JSON merge, a
 verbatim-copy-plus-`{{IMPORT_BASE}}`-substitution, a protocol piece's `@import` line) - nothing new
 to learn.
 
+After applying a skill, open its stub. If the stub reads a `shared_resources\` entry that carries a
+`Hosts:` block, tell the user in one line which hosts have that entry (the block's keys). Say that on
+any other host the skill is installed but the resource is not usable until that host is connected:
+its next `resume` shows `[HOST-GAP]` with the "Connect it now" option, which needs the real target
+placed on that host and that host added to the entry's `Hosts:` block (or run "register host"). Make
+no other claim about what happens on another host.
+
 To **keep** a block deviation instead of patching it, add `--keep <n>` (e.g. `--apply all --keep 4`
 means everything except item 4; `--keep 4` alone records only that). The script writes the kept text to
 `.claude\tower_crane_exceptions.json` in this project, prints a warning that Tower Crane may not behave
@@ -113,11 +120,21 @@ from Step 2 (patch all is the default). Never reset on your own.
 ### Step 4 — tell the hub about what changed (hooks and toolkit skills only)
 
 After an `--apply` that touched a **hook** or a **toolkit skill**, the script prints a
-`[reminder]` line — the hub's own `consumers\<slug>.md` registry entry doesn't know about the
-change yet, and two things there actually depend on it staying accurate: `scripts\relocate.py`
-regenerating hook commands after a machine move, and the "who's opted in" check before a
-behavior-changing shared-tool edit. File a short registration-update ticket the same way
-`templates\filing.md` describes (a lightweight ticket, not a bug report), naming what was added.
+`[reminder]` line — the hub's own `consumers\<slug>.md` registry entry doesn't list the change
+yet. File a short registration-update ticket the same way `templates\filing.md` describes (a
+lightweight ticket, not a bug report), naming what was added. Only a hub session applies it: no
+automated pass picks up a registration ticket. What the entry does depends on the kind:
+- **Hook:** `scripts\relocate.py` uses the entry to regenerate the hook's command after a machine
+  move, and the hub's "who's opted in" lookup uses it before a behavior-changing edit to that
+  hook. Without the entry, the hook's command is not regenerated after a move.
+- **Private skill:** `relocate.py` does not use the entry for skills. The entry makes
+  `check_tower_crane.py` confirm at each `resume` that the skill's stub exists and matches the
+  hub's source, and makes the "who's opted in" lookup list this project before a hub edit to that
+  skill. Without the entry the skill works the same; nothing flags the missing entry, and a hub
+  edit to the skill does not name this project as affected.
+- **Toolkit skill** (`update`, `commands`, `capability_relationships`): `relocate.py` and
+  `check_tower_crane.py` both work from the stubs present in `.claude\skills\`, so neither needs the
+  entry. The entry is the hub's record of what this project adopted.
 **Not needed** for a flat `@import`-only protocol piece like `compliance` (a live reference,
 nothing copied to go stale — registry write-back only matters for content that's actually copied).
 
