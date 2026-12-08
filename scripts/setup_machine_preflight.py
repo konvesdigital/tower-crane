@@ -62,6 +62,17 @@ Subcommands (mutually exclusive):
       for the ordinary `update`/`checkpoint` flow to surface. `cmd_detect`'s NESTED output reports
       `[ORIGIN-MISSING]` per-repo when this is needed.
 
+  --detect-launcher
+      Read-only. Prints `python_launcher: <absolute path>` for the interpreter running this script
+      (its own sys.executable, forward slashes), after running it to confirm it is Python 3.8+.
+      Exits 1 with a `[NO-LAUNCHER]` reason otherwise. setup_machine.md's Step 2 uses it.
+
+  --reset-launcher
+      Mutating. Writes that same value into config.local.json's `python_launcher` and runs
+      relocate.py (each consumer registered on this host follows) and `self_hooks.py --refresh`
+      (this hub's own enabled self-use hooks follow). The repair for resume's
+      `[LAUNCHER-STALE]`. Re-runnable; reports "nothing to change" when already current.
+
   --clear-uninstall-note
       Mutating. Deletes a stale TOWER_CRANE_UNINSTALLED.md from cwd (the outer hub root) if
       present. No-op, not an error, if the file isn't there.
@@ -82,7 +93,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from registry_lib import parse_registry
-from config_lib import get_shared_config, merge_bash_allowlist
+from config_lib import (get_shared_config, merge_bash_allowlist, check_launcher,
+                        running_interpreter)
 
 TOOLKIT_SIGNATURE = ['hooks', 'scripts', 'templates', 'AGENTS.md', 'config.example.json']
 OUTER_SIGNATURE = ['project_progress.md', 'consumers', 'change_requests']
@@ -427,6 +439,56 @@ def cmd_write_bash_allowlist(cwd):
     print(f"[OK] hub Bash/PowerShell allowlist merged into {settings_path}")
 
 
+def cmd_detect_launcher():
+    """--detect-launcher: read-only. Judges the interpreter running THIS script and prints the value
+    setup should store as `python_launcher`. Exit 0 and a `python_launcher: <path>` line when it is
+    usable; exit 1 with the reason when it is not (too old, empty path)."""
+    exe = running_interpreter()
+    status, detail = check_launcher(exe) if exe else ('missing', 'sys.executable is empty')
+    if status != 'ok':
+        print(f"[NO-LAUNCHER] this interpreter cannot be used as python_launcher: {detail}")
+        sys.exit(1)
+    print(f"python_launcher: {exe}")
+    print(f"[OK] {detail}")
+
+
+def cmd_reset_launcher():
+    """--reset-launcher: re-detects from the interpreter running this script, writes it to this
+    machine's config.local.json, then runs relocate.py (every consumer registered on this host gets the new value in its
+    hub_pointer.md) and self_hooks.py --refresh (this hub's own enabled hooks follow). Safe to re-run; changes nothing if already current."""
+    toolkit_root = Path(__file__).resolve().parent.parent
+    cfg_path = toolkit_root / 'config.local.json'
+    exe = running_interpreter()
+    status, detail = check_launcher(exe) if exe else ('missing', 'sys.executable is empty')
+    if status != 'ok':
+        print(f"[NO-LAUNCHER] cannot reset: {detail}")
+        sys.exit(1)
+    if not cfg_path.exists():
+        print(f"[NO-CONFIG] {cfg_path} does not exist yet - run templates\\setup_machine.md; "
+              f"its Step 7 writes python_launcher: {exe}")
+        sys.exit(1)
+    cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
+    old = cfg.get('python_launcher')
+    if old == exe:
+        print(f"[OK] python_launcher already {exe} - nothing to change.")
+        return
+    cfg['python_launcher'] = exe
+    cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + '\n',
+                        encoding='utf-8', newline='\n')
+    print(f"[OK] python_launcher: {old!r} -> {exe!r} in {cfg_path}")
+    relocate = toolkit_root / 'scripts' / 'relocate.py'
+    proc = subprocess.run([exe, str(relocate)], capture_output=True, text=True,
+                          encoding='utf-8', errors='replace')
+    print((proc.stdout + proc.stderr).strip())
+    hooks = subprocess.run([exe, str(toolkit_root / 'scripts' / 'self_hooks.py'), '--refresh'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+    print((hooks.stdout + hooks.stderr).strip())
+    if proc.returncode != 0:
+        print(f"[WARN] relocate.py exited {proc.returncode}; consumers on this host may still hold "
+              f"the old launcher - re-run it.")
+        sys.exit(proc.returncode)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="templates\\setup_machine.md's Step 0 pre-flight sequence, mechanized."
@@ -445,6 +507,12 @@ def main():
                              "settings.local.json.")
     group.add_argument('--reattach-origin', action='store_true',
                         help="Restore a removed 'origin' remote on an already-nested repo.")
+    group.add_argument('--detect-launcher', action='store_true',
+                        help="Print the python_launcher value setup should store: the absolute "
+                             "path of the interpreter running this script.")
+    group.add_argument('--reset-launcher', action='store_true',
+                        help="Re-detect python_launcher from the running interpreter, write it to "
+                             "config.local.json, and run relocate.py.")
     group.add_argument('--clear-uninstall-note', action='store_true',
                         help="Delete a stale TOWER_CRANE_UNINSTALLED.md from the outer root, if "
                              "present.")
@@ -471,6 +539,10 @@ def main():
         cmd_reattach_origin(cwd, args.git_remote_url)
     elif args.clear_uninstall_note:
         cmd_clear_uninstall_note(cwd)
+    elif args.detect_launcher:
+        cmd_detect_launcher()
+    elif args.reset_launcher:
+        cmd_reset_launcher()
 
 
 if __name__ == '__main__':

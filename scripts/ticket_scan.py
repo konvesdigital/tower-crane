@@ -33,7 +33,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import missing_template_message
+from config_lib import missing_template_message, launcher_hint
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -357,7 +357,7 @@ def main():
         rest = [t for t in tickets if t.category not in DONE_READY]
         print("=== ticket_scan.py (categorize report, read-only) ===")
         if ready:
-            print(f"--- ready to flip to DONE ({len(ready)}) - run: python toolkit/scripts/ticket_scan.py --mark-done ---")
+            print(f"--- ready to flip to DONE ({len(ready)}) - run: {launcher_hint()} toolkit/scripts/ticket_scan.py --mark-done ---")
             _cli_report(ready)
         print(f"--- other OPEN tickets ({len(rest)}) ---")
         _cli_report(rest)

@@ -2,8 +2,8 @@
 """
 readiness.py - read-only report of what a connected project still needs on this machine.
 
-  python readiness.py --project-root <path> [--all]
-  python readiness.py --hub [--all]
+  <python_launcher> readiness.py --project-root <path> [--all]
+  <python_launcher> readiness.py --hub [--all]
 
 Statuses: OK, TODO, NOTE, UNKNOWN, HUB-MISMATCH. Without --all, only non-OK lines print.
 Never writes, never touches the network.

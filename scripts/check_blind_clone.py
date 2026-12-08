@@ -14,7 +14,7 @@ Steps:
 
 Prints [PASS]/[FAIL] per step; exit 1 on any FAIL.
 
-Usage: python scripts\\check_blind_clone.py [--committed]
+Usage: <python_launcher> scripts\\check_blind_clone.py [--committed]
 """
 
 import argparse

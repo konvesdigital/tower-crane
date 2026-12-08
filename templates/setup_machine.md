@@ -44,9 +44,8 @@ The hub is two nested git repos in one folder: an outer, private repo (holds `pr
 Mechanized as `scripts/setup_machine_preflight.py` — run it, don't reconstruct this sequence by
 hand or improvise around whatever error comes up first.
 Step 2 below is what formally settles this machine's `python_launcher` — that hasn't happened yet
-here, so just try `python3` first and fall back to `python` (same order Step 2 uses) for every
-invocation of this script in Step 0; if neither responds at all, Step 2 will catch and resolve that
-properly once you reach it.
+here. For every invocation of this script in Step 0, write `<py>` as whichever of `py -3`, `python3`,
+`python` (in that order) first prints a Python 3.x version; if none does, Step 2 stops and asks.
 
 **Bringing an existing hub to a new machine? Clone, don't copy.** If the user mentions they
 physically copied (or are about to copy) the folder from another machine rather than `git clone`ing
@@ -88,16 +87,16 @@ go straight to asking. Whichever one resolves reports one of:
 **0c. If flat: nest, then build or attach the outer layer.** Note the script's own path changes
 mid-sequence: before step 1 it's flat in cwd (`scripts\setup_machine_preflight.py`); from step 2
 onward `--nest` has already moved it down (`toolkit\scripts\setup_machine_preflight.py`).
-1. `python scripts/setup_machine_preflight.py --nest` — creates a `toolkit\` subfolder in cwd and
+1. `<py> scripts/setup_machine_preflight.py --nest` — creates a `toolkit\` subfolder in cwd and
    moves the flat content down into it (`.git\` included). cwd itself never moves, so this needs no
    session restart — the whole sequence below continues in the same session.
 2. Per step 0a's answer:
-   - **New hub, no existing remote yet:** `python toolkit/scripts/setup_machine_preflight.py
+   - **New hub, no existing remote yet:** `<py> toolkit/scripts/setup_machine_preflight.py
      --new-outer` (add `--git-remote-url <url>` if the user already has one — see the "if they want a
      private GitHub repo" note below for creating one first). Scaffolds `CLAUDE.md`, `.gitignore`,
      `consumers\`/`change_requests\`/`design\`, and a skeleton `project_progress.md`. Writes files
      and runs `git init` only — nothing is committed or pushed yet.
-   - **Reconnect to an existing remote:** `python toolkit/scripts/setup_machine_preflight.py
+   - **Reconnect to an existing remote:** `<py> toolkit/scripts/setup_machine_preflight.py
      --attach-existing --git-remote-url <url>` — runs `git init` / `remote add origin` / `fetch` /
      `checkout -b main --track origin/main` (C2's workaround for `git clone` refusing a non-empty
      target directory, which cwd now is thanks to the just-created `toolkit\` subfolder).
@@ -123,12 +122,17 @@ name, hostname command).
 ## Step 2 — Check for Python 3
 The `consistency_check` hook is pure Python — this machine needs Python 3 on PATH to run it.
 
-1. Try `python3 --version`. If that prints a `Python 3.x` version, that's your `python_launcher`.
-2. If not, try `python --version`. If that's Python 3.x, use `python`. If it's Python 2.x, that won't
-   work — tell the user and continue to 3.
-3. If neither command produces a Python 3.x version: **stop and tell the user directly** — "This
-   machine needs Python 3 installed and on PATH; I couldn't find it via `python3` or `python`. Do you
-   have it somewhere else, or would you like help installing it?" Do not guess a launcher value.
+1. Try `py -3 --version`, then `python3 --version`, then `python --version` (`py` exists only on
+   Windows; a missing command is just skipped). The first that prints `Python 3.8` or newer is `<py>`.
+   A Windows "Python was not found; run without arguments to install from the Microsoft Store"
+   message means that name is the Store stub, not a Python install: skip it.
+2. Run `<py> toolkit/scripts/setup_machine_preflight.py --detect-launcher`. It prints
+   `python_launcher: <absolute path>` — the interpreter's own path, checked by running it. That
+   printed path (never the bare `<py>` name) is this machine's `python_launcher`; Step 7 writes it.
+3. If no name produces a Python 3.8+ version, or `--detect-launcher` prints `[NO-LAUNCHER]`: **stop
+   and tell the user directly** — "This machine needs Python 3.8 or newer; I couldn't find a usable
+   one via `py -3`, `python3` or `python`. Do you have it somewhere else, or would you like help
+   installing it?" Do not guess a launcher value.
 
 ## Step 3 — Confirm git, and gh only if needed
 - Run `git --version` — this should always succeed (you're in a git repo). If it doesn't, something
@@ -159,8 +163,7 @@ just leave `config.local.json`'s `shared_root` field as `""` in Step 7 and let S
 Get this machine's hostname (`$env:COMPUTERNAME` on Windows / `hostname` on macOS/Linux — or ask the
 user if you can't run shell commands directly). Don't just propose it and wait for a yes — the raw
 hostname alone gives no frame of reference for what a `host_id` actually looks like (C6): run
-`toolkit/scripts/setup_machine_preflight.py --known-hosts` first (same
-launcher-agnostic `python`/`python3` fallback as Step 0) and offer whatever it lists (nicknames a
+`<python_launcher> toolkit/scripts/setup_machine_preflight.py --known-hosts` first and offer whatever it lists (nicknames a
 prior machine's setup chose, e.g. something short and memorable rather than a raw system name)
 alongside the raw hostname, then ask directly whether this machine has connected to this hub before,
 under one of those names or a different one — don't try to infer it. Example framing: *"Host ID:
@@ -183,25 +186,24 @@ Only ask outright for whatever the checks above don't already answer.
 ## Step 7 — Write config.local.json (confirm first)
 `config.local.json` lives inside `toolkit\` (alongside `config.example.json`), not in the outer
 folder. Show the user the complete proposed `config.local.json` built from Steps 2-6 and get an
-explicit go-ahead before writing it.
+explicit go-ahead before writing it. Its `python_launcher` is the absolute path Step 2 printed.
 
 ## Step 7a — Write this machine's Bash permission allowlist
-`python toolkit/scripts/setup_machine_preflight.py --write-bash-allowlist` — merges the fixed set
+`<python_launcher> toolkit/scripts/setup_machine_preflight.py --write-bash-allowlist` — merges the fixed set
 of routine `resume`/`checkpoint`/`update` commands into this machine's own gitignored
 `.claude\settings.local.json`, so they never hit the ambient
 auto-mode permission classifier. Safe to re-run any time; nothing to confirm with the user first
 (purely additive, no behavior change).
 
 ## Step 7b — Enable default hub self-use tools
-`python toolkit/scripts/self_hooks.py --enable-defaults` — turns on the default self-use set
+`<python_launcher> toolkit/scripts/self_hooks.py --enable-defaults` — turns on the default self-use set
 (`hub_commands`, `capability_relationships`) for this machine. Nothing to confirm first (local,
-gitignored, reversible with `--disable <tool>`). Then run `python toolkit/scripts/self_hooks.py
+gitignored, reversible with `--disable <tool>`). Then run `<python_launcher> toolkit/scripts/self_hooks.py
 --list` and offer the user whichever remaining tools show `[off]`, enabling only the ones they pick.
 
 ## Step 8 — Regenerate and verify
 `toolkit/scripts/relocate.py` and `toolkit/scripts/check_tower_crane.py` are cross-platform Python —
-they run the same way on Windows, macOS, and Linux, using whichever launcher Step 2 found (`python3`
-or `python`).
+they run the same way on Windows, macOS, and Linux, using the `python_launcher` Step 2 found.
 
 Run `toolkit/scripts/relocate.py` (regenerates any registered consumers' hook
 commands for this machine), then `toolkit/scripts/check_tower_crane.py` to confirm a clean bill of health.

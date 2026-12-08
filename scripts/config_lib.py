@@ -28,7 +28,9 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -77,6 +79,71 @@ def cell_line(project_root):
         top = ''
     repo = Path(top).name if top else root.name
     return f"Cell: {host} / {repo}"
+
+
+MIN_PYTHON = (3, 8)   # oldest syntax the scripts use (walrus operator); stated in check messages
+
+
+def check_launcher(value):
+    """Judge a `python_launcher` value by running it. Returns (status, detail); status is one of
+    'ok', 'bare-name', 'missing', 'store-stub', 'not-runnable', 'too-old'.
+
+    A launcher is good when it is ONE token naming a real file that runs and reports Python
+    >= MIN_PYTHON. A bare name ('python', 'python3') is flagged even when it works today: it is only
+    as stable as the PATH order of whichever process happens to be running, which is how the
+    Windows Store stub ends up answering for it. The Store stub is recognised by its
+    `WindowsApps` location and by failing to run."""
+    value = (value or '').strip()
+    if not value:
+        return 'missing', 'python_launcher is empty'
+    has_sep = ('/' in value) or ('\\' in value)
+    if not has_sep:
+        found = shutil.which(value)
+        where = f" (resolves here to {found})" if found else " (does not resolve on this PATH)"
+        return 'bare-name', f"'{value}' is a bare command name, so it depends on PATH order{where}"
+    if not Path(value).is_file():
+        return 'missing', f"no file at {value}"
+    try:
+        proc = subprocess.run([value, '-c', 'import sys; print("%d.%d" % sys.version_info[:2])'],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 'not-runnable', f"{value} did not run: {e}"
+    out = proc.stdout.strip()
+    if proc.returncode != 0 or not out:
+        stub = 'windowsapps' in value.replace('\\', '/').lower()
+        return ('store-stub' if stub else 'not-runnable'), (
+            f"{value} exited {proc.returncode}" + (" - this is the Windows Store stub, not a "
+                                                    "Python install" if stub else ""))
+    try:
+        major, minor = (int(p) for p in out.split('.')[:2])
+    except ValueError:
+        return 'not-runnable', f"{value} printed an unexpected version: {out!r}"
+    if (major, minor) < MIN_PYTHON:
+        return 'too-old', (f"{value} is Python {out}; the scripts need "
+                           f"{MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer")
+    return 'ok', f"{value} is Python {out}"
+
+
+def running_interpreter():
+    """The absolute, forward-slash path of the interpreter executing this script - a verified,
+    PATH-independent launcher value (an interpreter is the one thing that cannot be a stub)."""
+    exe = sys.executable
+    return exe.replace('\\', '/') if exe else ''
+
+
+def launcher_hint():
+    """The launcher to print in `run: ...` hints: this machine's configured python_launcher, or the
+    literal placeholder `<python_launcher>` when no usable config exists yet (so a hint never
+    teaches a bare `python`)."""
+    try:
+        cfg = json.loads((Path(__file__).resolve().parent.parent / 'config.local.json')
+                         .read_text(encoding='utf-8'))
+        val = cfg.get('python_launcher')
+        if isinstance(val, str) and val.strip() and not val.startswith('<'):
+            return f'"{val}"' if ' ' in val else val
+    except (OSError, ValueError):
+        pass
+    return '<python_launcher>'
 
 
 def get_shared_config(shared_root=None):
@@ -239,8 +306,11 @@ def expand_optin_command(command, config):
       {{SHARED_ROOT}}     -> config.shared_root
       {{PRIVATE_ROOT}}    -> config.private_root
     """
+    launcher = str(config.get('python_launcher', ''))
+    if ' ' in launcher and not launcher.startswith('"'):
+        launcher = f'"{launcher}"'   # an absolute path under e.g. "Program Files" is one token
     return (command
-            .replace('{{PYTHON_LAUNCHER}}', str(config.get('python_launcher', '')))
+            .replace('{{PYTHON_LAUNCHER}}', launcher)
             .replace('{{SHARED_ROOT}}', str(config.get('shared_root', '')))
             .replace('{{PRIVATE_ROOT}}', str(config.get('private_root', ''))))
 
@@ -741,7 +811,7 @@ def hook_command_tool(command):
 def dead_hook_tools(settings, shared_root):
     """Sorted tool names that hook entries in `settings` (an already-loaded settings dict) run
     but whose script no longer exists under {shared_root}/hooks/ - a tool the hub retired. Such an
-    entry errors on every firing; on UserPromptSubmit a direct `python <missing>` call exits 2,
+    entry errors on every firing; on UserPromptSubmit a direct `<launcher> <missing>` call exits 2,
     which blocks every prompt in that project. Read-only."""
     hooks_dir = Path(shared_root) / 'hooks'
     dead = set()

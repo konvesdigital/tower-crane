@@ -46,7 +46,7 @@ this mechanism works and how it relates to other mechanisms.
       sentence, then the rest in this order — what changed (name files/scripts, not process), what
       was NOT run or verified (omit if everything was), and a final `Next:` sentence. Total cap:
       10 lines including the header, wrapped at 100 columns. Then run
-      `python "<hub root>/toolkit/scripts/work_log_entry_check.py" --project-root "<this project's absolute root>"`; on `[OVER-CAP]`/`[BAD-HEADER]`,
+      `<python_launcher> "<hub root>/toolkit/scripts/work_log_entry_check.py" --project-root "<this project's absolute root>"`; on `[OVER-CAP]`/`[BAD-HEADER]`,
       shorten or fix the entry and re-run until it prints `[OK]`.
    - Do **not** prune or move older entries automatically — the Work Log stays complete until
      the user runs "archive".

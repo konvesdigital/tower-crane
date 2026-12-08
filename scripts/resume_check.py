@@ -22,9 +22,10 @@ its own - it runs each in turn and prints its output verbatim under a numbered h
 sub-sections included. Reporting tags per step: dirty/incoming/outgoing lines (step 1),
 [UNWIRED]/[BROKEN] (step 2), [NUDGE] (step 3), [STALE-PATH] (step 4), [FAIL]/[MISMATCH] (step 5),
 [TODO]/[NOTE]/[UNKNOWN]/[HUB-MISMATCH] (step 6),
-[SELF-USE-OFF] (step 7), [NO-IDENTITY-IMPORT] (step 9).
+[SELF-USE-OFF] (step 7), [NO-IDENTITY-IMPORT] (step 9). Before step 1 it also prints [LAUNCHER-STALE]
+when config.local.json's python_launcher no longer runs (bare name, missing file, Store stub, too old).
 
-Usage: python scripts\\resume_check.py [--project-root <path>] [--quick]
+Usage: <python_launcher> scripts\\resume_check.py [--project-root <path>] [--quick]
 --project-root defaults to this toolkit\\ checkout's own parent (the outer repo root).
 """
 
@@ -35,7 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import get_shared_config, cell_line
+from config_lib import get_shared_config, cell_line, check_launcher, running_interpreter
 import resume_digest
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +78,11 @@ def main():
 
     cfg = get_shared_config(SHARED_ROOT)
     launcher = cfg['python_launcher']
+    launcher_status, launcher_detail = check_launcher(launcher)
+    if launcher_status != 'ok':
+        # This run proves a working interpreter exists (the one running this script), so the
+        # checks below use it, and the repair is one command.
+        launcher = running_interpreter() or launcher
 
     checks = [
         ('update_toolkit.py --notify', 'update_toolkit.py', ['--notify']),
@@ -92,6 +98,11 @@ def main():
 
     print("=== resume_check.py - consolidated resume checks ===")
     print(cell_line(args.project_root))
+    if launcher_status != 'ok':
+        print(f"\n[LAUNCHER-STALE] python_launcher in config.local.json is not usable ({launcher_status}): "
+              f"{launcher_detail}.")
+        print(f"  Fix: run `{running_interpreter()} toolkit/scripts/setup_machine_preflight.py "
+              f"--reset-launcher` (stores this interpreter and refreshes each consumer on this host).")
     for i, (label, script_name, extra_args) in enumerate(checks, 1):
         print(f"\n--- {i}/{len(checks)}: {label} ---")
         print(_run(launcher, script_name, extra_args))

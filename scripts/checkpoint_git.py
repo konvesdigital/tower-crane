@@ -24,7 +24,7 @@ last_reviewed_sha self-heal: after a successful toolkit\\ push, this script adva
 update_toolkit.py's trust anchor (.last_reviewed_sha) to the new HEAD directly.
 
 Usage:
-  python scripts\\checkpoint_git.py --message "<summary>"
+  <python_launcher> scripts\\checkpoint_git.py --message "<summary>"
       [--include PATH [PATH ...]] [--include-all] [--skip-untracked]
       [--standing-constraints-note "<one-line reason>"]
 

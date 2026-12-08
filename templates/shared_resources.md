@@ -161,7 +161,7 @@ organizational scheme applied on top of it.
    empty mapping first if it doesn't exist yet), keyed by Category name — e.g.
    `identity_eligible: {SEO: true}`. For `insight`, see "Insights are different" below —
    its save flow is a negotiation, not a fixed write, but ends the same way. Either way, before
-   propagating, **run `python toolkit/scripts/check_shared_resource_catalog.py --entry
+   propagating, **run `<python_launcher> toolkit/scripts/check_shared_resource_catalog.py --entry
    shared_resources/<the entry file>`** (path from the hub root) and fix every `[!]` line it prints
    by editing the entry, then re-run until it exits 0 — see "No absolute paths in an entry" below.
    Then finish with **propagate the write** (see below).

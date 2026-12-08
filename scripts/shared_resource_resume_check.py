@@ -14,7 +14,7 @@ interpretation of its own - it runs each in turn and prints its output verbatim 
 header. Only relevant if this project has adopted a reference/tool entry (or an insight with a
 live Track-1 destination); this script doesn't check that gate itself.
 
-Usage: python shared_resource_resume_check.py --project-root "<this project's absolute root>"
+Usage: <python_launcher> shared_resource_resume_check.py --project-root "<this project's absolute root>"
 Run from anywhere; resolves the hub's toolkit\\ folder relative to this script's own location, not
 the caller's cwd.
 """

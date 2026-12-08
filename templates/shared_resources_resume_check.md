@@ -30,7 +30,7 @@ the same "stop reconstructing a fixed two-call sequence from prose every time" f
 to `resume` step 3):
 
 ```
-python <hub root>/toolkit/scripts/shared_resource_resume_check.py --project-root <this project's
+<python_launcher> <hub root>/toolkit/scripts/shared_resource_resume_check.py --project-root <this project's
 root>
 ```
 

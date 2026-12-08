@@ -70,7 +70,7 @@ reached) read whatever is present.
    context), and report `Cell: not connected` on line 1 of step 5's block. (A consumer that predates
    pointer-indirection and never had this file takes this same branch.)
 2. Call B: `git pull` (this project's own repo).
-3. Call C: `python "<shared_root>/scripts/consumer_resume_check.py" --project-root "<this project's
+3. Call C: `<python_launcher> "<shared_root>/scripts/consumer_resume_check.py" --project-root "<this project's
    absolute root, forward slashes>"` (`<shared_root>` is the hub's `toolkit\` folder). It is
    read-only, runs after the pull on purpose, and prints: a `Cell:` line (`Cell: <host_id> / <repo>`,
    the machine and this project's repo — never infer either any other way), six numbered
@@ -124,7 +124,7 @@ actually have changed. The run-sheet above applies, with these calls in this ord
 
 1. `Read` on `.claude\hub_pointer.md` (no file → output the one line `Cell: not connected` and
    stop).
-2. `python "<shared_root>/scripts/consumer_resume_check.py" --quick --project-root "<this
+2. `<python_launcher> "<shared_root>/scripts/consumer_resume_check.py" --quick --project-root "<this
    project's absolute root, forward slashes>"` as one bare command — it prints the `Cell:` line,
    then the same `project_progress.md` digest section 6 of `resume` prints, and runs none of the
    checks; read all of it.

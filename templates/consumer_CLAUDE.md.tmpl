@@ -94,8 +94,8 @@ no reliable way) to determine which machine this is instead. Don't guess.
 
 If it does exist but the Shared Workflow Protocol below didn't load (no `resume` procedure is
 available to you — usually the CLAUDE.md import-approval dialog was declined or never shown), run
-`python "<shared_root>/scripts/readiness.py" --project-root .` (`shared_root:` from
-`hub_pointer.md`) and report what it lists to the user.
+`<python_launcher> "<shared_root>/scripts/readiness.py" --project-root .` (`shared_root:` and
+`python_launcher:` from `hub_pointer.md`) and report what it lists to the user.
 
 If it doesn't exist, the following may still be present on disk (left behind, or live for a
 *different* connected host sharing this same repo) but are inert here — ignore them, don't try to

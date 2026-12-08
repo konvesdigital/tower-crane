@@ -14,8 +14,8 @@ calling procedure. Output is a small set of stable text markers the calling agen
 from the file currently on disk, uncommitted changes included, instead of a committed ref.
 
 Usage:
-  python scripts\\check_standing_constraints.py [--base main] [--file AGENTS.md]
-  python scripts\\check_standing_constraints.py --base HEAD --head worktree   (checkpoint's pre-commit form)
+  <python_launcher> scripts\\check_standing_constraints.py [--base main] [--file AGENTS.md]
+  <python_launcher> scripts\\check_standing_constraints.py --base HEAD --head worktree   (checkpoint's pre-commit form)
 Run from anywhere; always resolves paths against this toolkit\\ repo, not the caller's cwd.
 """
 

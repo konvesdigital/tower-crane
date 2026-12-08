@@ -8,7 +8,10 @@
     "*checkpoint_git.py*",
     "*archive_candidates.py*",
     "*work_log_entry_check.py*",
-    "*render_commands.py*"
+    "*render_commands.py*",
+    "*check_tower_crane.py*",
+    "*check_standing_constraints.py*",
+    "*check_file_surface.py*"
   ],
   "consumer": [
     "git pull:*",

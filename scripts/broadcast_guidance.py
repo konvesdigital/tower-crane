@@ -8,8 +8,8 @@ namespaced sections ('## Broadcast' here, '## Checker deviations' there) - each 
 only its own section and preserves the other's.
 
 Usage:
-  python broadcast_guidance.py --broadcast <file.md> [--consumer <slug>]
-  python broadcast_guidance.py --status [--consumer <slug>]
+  <python_launcher> broadcast_guidance.py --broadcast <file.md> [--consumer <slug>]
+  <python_launcher> broadcast_guidance.py --status [--consumer <slug>]
 
 Status model: live re-scan, no persisted ack. --status recomputes from the registry every run - a
 consumer's '## Broadcast' section still present means pending/declined; gone means applied.

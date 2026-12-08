@@ -4,8 +4,8 @@ render_hub_capabilities.py - writes templates\\hub_capabilities.md from capabili
 one line per hub-fitting node (context hub or both), trigger plus full description.
 
 Usage:
-  python render_hub_capabilities.py          write templates\\hub_capabilities.md
-  python render_hub_capabilities.py --check  notify-only; prints [HUB-CAPABILITIES-STALE] when the
+  <python_launcher> render_hub_capabilities.py          write templates\\hub_capabilities.md
+  <python_launcher> render_hub_capabilities.py --check  notify-only; prints [HUB-CAPABILITIES-STALE] when the
                                              file is missing or differs from the catalog
 
 Exit 0 always for a readable catalog; 1 on a missing or unparseable catalog.
@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_commands
+from config_lib import launcher_hint
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = SHARED_ROOT / 'templates' / 'hub_capabilities.md'
@@ -51,7 +52,7 @@ def report_stale():
     current = OUTPUT.read_text(encoding='utf-8').replace('\r\n', '\n') if OUTPUT.is_file() else None
     if current != text:
         print(f"[HUB-CAPABILITIES-STALE] {OUTPUT} is missing or differs from the catalog - "
-              f"run: python toolkit/scripts/render_hub_capabilities.py")
+              f"run: {launcher_hint()} toolkit/scripts/render_hub_capabilities.py")
     return 0
 
 

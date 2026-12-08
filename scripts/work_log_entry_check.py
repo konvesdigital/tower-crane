@@ -12,7 +12,7 @@ The template (what checkpoint step 1 tells the author to write):
   Body:         what changed, then what was NOT run or verified, then `Next:` - in that order.
   Cap:          MAX_LINES lines in total (header included), wrapped at 100 columns.
 
-Usage: python work_log_entry_check.py --project-root "<absolute project root>"
+Usage: <python_launcher> work_log_entry_check.py --project-root "<absolute project root>"
 """
 
 import argparse

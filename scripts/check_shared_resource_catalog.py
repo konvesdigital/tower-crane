@@ -34,12 +34,12 @@ resource_relationships.yaml is hand-parsed (regex/line-based), not via a `yaml` 
 
 Wired into `resume` (not `quick resume`) via resume_check.py.
 
-Usage: python scripts\\check_shared_resource_catalog.py (run from inside toolkit\\, or anywhere).
+Usage: <python_launcher> scripts\\check_shared_resource_catalog.py (run from inside toolkit\\, or anywhere).
 Quiet when clean - prints one `[!] <message>` line per problem found, then a one-line summary.
 Always exits 0.
 
 Single-file mode, used by `save` before it propagates a write:
-  python scripts\\check_shared_resource_catalog.py --entry <file> [<file> ...]
+  <python_launcher> scripts\\check_shared_resource_catalog.py --entry <file> [<file> ...]
 Runs only check 5 on the named file(s); prints one `[!]` line per absolute path found and exits 1
 if any were found (0 if clean), so `save` can require a clean result before committing.
 """

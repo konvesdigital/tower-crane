@@ -8,7 +8,7 @@ a PR's head), no worktree needed.
 Exit 0 if every changed script passes consistency_check.py (or there's nothing to check); exit 1
 if any of them FAILs. Hard gate, no soft-flag mode.
 
-Usage: python scripts\\check_scripts_gate.py --base-sha <sha> --head-sha <sha>
+Usage: <python_launcher> scripts\\check_scripts_gate.py --base-sha <sha> --head-sha <sha>
 Run from anywhere; always resolves paths against this toolkit\\ repo, not the caller's cwd.
 """
 

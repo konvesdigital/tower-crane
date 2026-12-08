@@ -18,6 +18,8 @@ written; a stub with no such placeholder is unaffected.
                        and [SELF-USE-STALE] <tool> for each hook entry whose script was retired.
   --remove-stale      remove those retired-tool hook entries from .claude\\settings.local.json.
   --enable-defaults   --enable every DEFAULT_SELF_USE tool.
+  --refresh           replace any enabled hook whose command differs only in launcher/path prefix with
+                       the current one (run after a python_launcher change); turns nothing on.
 
 Every run also rewrites .claude\\self_hooks_status.md, a plain human-readable mirror of current
 on/off state.
@@ -28,12 +30,14 @@ per-machine state, never committed, never shipped in a release.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import (
     get_shared_config, get_expanded_optin, materialize_skill_stub, dead_hook_tools, strip_dead_hooks,
+    launcher_hint,
 )
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
@@ -169,8 +173,8 @@ def write_status(config, settings=None):
             lines.append(f"| {t} | {tool_status(t, settings, config).upper()}{note} |")
     lines += [
         "",
-        "Toggle: `python scripts\\self_hooks.py --enable <tool>` / `--disable <tool>`. "
-        "List with `python scripts\\self_hooks.py --list`.",
+        f"Toggle: `{launcher_hint()} scripts\\self_hooks.py --enable <tool>` / `--disable <tool>`. "
+        f"List with `{launcher_hint()} scripts\\self_hooks.py --list`.",
     ]
     write_utf8(STATUS_PATH, '\n'.join(lines) + '\n')
 
@@ -187,7 +191,7 @@ def cmd_list(config):
     write_status(config, settings)
     print()
     print(f"Status mirror: {STATUS_PATH}")
-    print("Toggle: python scripts\\self_hooks.py --enable <tool> / --disable <tool>")
+    print(f"Toggle: {launcher_hint()} scripts\\self_hooks.py --enable <tool> / --disable <tool>")
 
 
 def _enable_skills(optin, config):
@@ -217,6 +221,47 @@ def _disable_skills(optin):
     return changed
 
 
+def _script_of(command):
+    """The quoted hook-script path a hook command runs (its last "..." token), '' if none. Two
+    commands with the same script but different text differ only in the launcher or path prefix."""
+    parts = re.findall(r'"([^"]+)"', command or '')
+    return parts[-1].replace('\\', '/') if parts else ''
+
+
+def refresh_changed_commands(settings, config):
+    """For every tool whose hook is present in `settings` under an OLDER command (same script, a
+    different launcher or prefix), replace that entry with the current canonical one. Never turns a
+    tool on that is off. Returns the tools refreshed. This is what keeps a launcher change from
+    leaving a stale `python ...` hook behind next to the new one."""
+    refreshed = []
+    for tool in available_tools():
+        optin = _load_optin(tool, OPTINS_DIR, config)
+        for evt, groups in optin.get('hooks', {}).items():
+            existing = settings.get('hooks', {}).get(evt)
+            if not existing:
+                continue
+            for canon in groups:
+                want = {_script_of(h.get('command')) for h in canon.get('hooks', [])} - {''}
+                for i, entry in enumerate(existing):
+                    have = {_script_of(h.get('command')) for h in entry.get('hooks', [])} - {''}
+                    if have and have == want and _normalize(entry) != _normalize(canon):
+                        existing[i] = canon
+                        if tool not in refreshed:
+                            refreshed.append(tool)
+    return refreshed
+
+
+def cmd_refresh(config):
+    settings = load_settings()
+    refreshed = refresh_changed_commands(settings, config)
+    if refreshed:
+        save_settings(settings)
+        print("Refreshed hook command(s) for: " + ', '.join(refreshed))
+    else:
+        print("Every enabled hook already uses the current command - nothing to refresh.")
+    write_status(config, settings)
+
+
 def cmd_enable(tool, config):
     optin_path = OPTINS_DIR / f"{tool}.json"
     if not optin_path.exists():
@@ -228,6 +273,7 @@ def cmd_enable(tool, config):
 
     changed = False
     settings = load_settings()
+    changed = bool(refresh_changed_commands(settings, config))
     if 'hooks' in optin:
         for evt, groups in optin['hooks'].items():
             existing = settings['hooks'].setdefault(evt, [])
@@ -283,11 +329,11 @@ def cmd_check_defaults(config):
     for t in DEFAULT_SELF_USE:
         if tool_status(t, settings, config) != 'on':
             print(f"[SELF-USE-OFF] '{t}' is a default hub self-use tool but is off on this machine "
-                  f"- run: python toolkit/scripts/self_hooks.py --enable-defaults")
+                  f"- run: {launcher_hint()} toolkit/scripts/self_hooks.py --enable-defaults")
     for t in dead_hook_tools(settings, SHARED_ROOT):
         print(f"[SELF-USE-STALE] .claude\\settings.local.json still runs '{t}', whose hook script no longer "
               f"exists - it errors every time it fires, and on a UserPromptSubmit hook it blocks every "
-              f"prompt. Run: python toolkit/scripts/self_hooks.py --remove-stale")
+              f"prompt. Run: {launcher_hint()} toolkit/scripts/self_hooks.py --remove-stale")
 
 
 def cmd_remove_stale(config):
@@ -322,6 +368,8 @@ def main():
                         help="Remove hook entries whose tool script no longer exists in toolkit\\hooks.")
     group.add_argument('--enable-defaults', action='store_true',
                         help="Turn on every default self-use tool for this machine.")
+    group.add_argument('--refresh', action='store_true',
+                        help="Replace enabled hooks that still carry an older launcher/prefix.")
     args = parser.parse_args()
 
     config = get_shared_config(SHARED_ROOT)
@@ -336,6 +384,8 @@ def main():
         cmd_remove_stale(config)
     elif args.enable_defaults:
         cmd_enable_defaults(config)
+    elif args.refresh:
+        cmd_refresh(config)
     else:
         cmd_list(config)
 

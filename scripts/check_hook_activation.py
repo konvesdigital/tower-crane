@@ -11,7 +11,7 @@ Command strings may use Claude Code's own $CLAUDE_PROJECT_DIR env var (this scri
 project_root) or a literal ~/-relative or absolute path; all three are resolved before the
 existence check.
 
-Usage: python scripts\\check_hook_activation.py [--project-root <path>]
+Usage: <python_launcher> scripts\\check_hook_activation.py [--project-root <path>]
 Defaults --project-root to the current working directory. Prints [WIRED]/[BROKEN]/[UNWIRED]/[N/A]
 lines. Always exits 0 - notify-only, never a hard gate.
 """

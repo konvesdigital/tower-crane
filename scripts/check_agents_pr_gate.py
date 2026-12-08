@@ -29,7 +29,7 @@ Reads the PR body from an environment variable (name given by --pr-body-env) rat
 argument, since PR titles/bodies are attacker-controlled text. The calling workflow must pass it
 via `env:`; see .github/workflows/agents_md_gate.yml.
 
-Usage: python scripts\\check_agents_pr_gate.py --base-sha <sha> --head-sha <sha> [--pr-body-env PR_BODY]
+Usage: <python_launcher> scripts\\check_agents_pr_gate.py --base-sha <sha> --head-sha <sha> [--pr-body-env PR_BODY]
 Run from anywhere; always resolves paths against this toolkit\\ repo, not the caller's cwd.
 """
 

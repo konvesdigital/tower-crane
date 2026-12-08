@@ -62,18 +62,20 @@ this script physically lives in the inner one. It no-ops harmlessly if `automati
 still `false`, so it's safe to wire up
 the schedule before Step 3.
 
-**Windows (Task Scheduler).** Confirm the hub's actual path and this machine's Python launcher
-(from `config.local.json`) before proposing the command — don't hardcode the example path below.
+**Windows (Task Scheduler).** Confirm the hub's actual path and this machine's `python_launcher`
+(from `config.local.json`, an absolute path) before proposing the command — don't hardcode the
+example paths below. A scheduled task runs with a minimal PATH, so the absolute launcher is what makes
+it work at all.
 ```
 schtasks /create /tn "TowerCraneAutomation" /sc HOURLY /mo 1 /st 00:05 ^
-  /tr "cmd /c \"cd /d C:\Users\you\Documents\Claude\tower_crane && python toolkit\scripts\run_automation.py >> logs\automation.log 2>&1\""
+  /tr "cmd /c \"cd /d C:\Users\you\Documents\Claude\tower_crane && <python_launcher> toolkit\scripts\run_automation.py >> logs\automation.log 2>&1\""
 ```
 `claude`'s stored auth generally needs an interactive user session, so Task Scheduler's default
 **"Run only when user is logged on"** is the safe choice for v1 — automation pauses while the
 machine is locked or logged out, which is an acceptable tradeoff, not something to solve here via a
 stored password. If `schtasks /create` prompts for credentials or the task fails silently, fall
 back to the GUI (Task Scheduler → Create Task): trigger = repeat every 1 hour indefinitely; action
-= start `python.exe` with `toolkit\scripts\run_automation.py`'s full path as the argument and the
+= start the `python_launcher` program with `toolkit\scripts\run_automation.py`'s full path as the argument and the
 outer hub root as "Start in."
 
 **Verify it actually runs** before relying on it: `schtasks /run /tn "TowerCraneAutomation"` and
@@ -82,7 +84,7 @@ existing per-machine `logs\` convention).
 
 **cron / launchd (documented for later — no non-Windows consumer exists yet).**
 ```
-0 * * * * python3 /home/you/Documents/Claude/tower_crane/toolkit/scripts/run_automation.py >> /home/you/Documents/Claude/tower_crane/logs/automation.log 2>&1
+0 * * * * <python_launcher> /home/you/Documents/Claude/tower_crane/toolkit/scripts/run_automation.py >> /home/you/Documents/Claude/tower_crane/logs/automation.log 2>&1
 ```
 launchd: a `LaunchAgent` plist with `StartInterval` set to `3600`, `ProgramArguments` pointing at
 the same script, matching the cron line's cadence and log redirection.
@@ -94,7 +96,7 @@ the actual switch; everything before this step was inert setup.
 
 ## Step 4 — First live tick
 
-Run `python toolkit/scripts/run_automation.py --dry-run` once by hand and confirm the mechanical
+Run `<python_launcher> toolkit/scripts/run_automation.py --dry-run` once by hand and confirm the mechanical
 scan/bookkeeping output looks sane (no crash, sensible ticket categorization) before letting the
 real scheduled task fire with `--dry-run` off. If there's a genuinely fix-worthy ticket queued, the
 next real tick (scheduled, or run by hand without `--dry-run`) will apply it directly — confirm the

@@ -44,7 +44,7 @@ regenerates every registered consumer's hook command from config.
 ## Tower Crane architecture tools
 For people modifying Tower Crane itself. Ordinary users of Tower Crane have no use for these and
 never need to turn them on. Off by default; enable on a hub machine with
-`python toolkit/scripts/self_hooks.py --enable <name>`.
+`<python_launcher> toolkit/scripts/self_hooks.py --enable <name>`.
 
 | Name | File | What it does | Trigger |
 |---|---|---|---|

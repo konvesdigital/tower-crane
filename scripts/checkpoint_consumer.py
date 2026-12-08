@@ -10,7 +10,7 @@ genuinely untracked file blocks with an `[UNTRACKED]` report until resolved via
 No 'origin' remote is a soft, normal outcome here: commits locally and skips the push, no error.
 
 Usage:
-  python checkpoint_consumer.py --project-root "<this project's absolute root>"
+  <python_launcher> checkpoint_consumer.py --project-root "<this project's absolute root>"
       --message "<summary>" [--include PATH [PATH ...]] [--include-all] [--skip-untracked]
 
 Exit codes: 0 = committed+pushed, committed-with-no-remote-configured, or nothing to do;

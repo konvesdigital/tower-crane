@@ -101,12 +101,12 @@ bottom of the ticket
 **Multi-user attribution:** with more than one committer, name the acting person alongside the project in each line (e.g. `fix applied by <name> (commit <sha>)…`). A single-owner hub keeps the terser project-only form above.
 
 ### Scanning at session start (including on `resume` — see `AGENTS.md`) or when asked to process requests
-Run `python toolkit/scripts/ticket_scan.py` (no flags) first — a read-only report that
+Run `<python_launcher> toolkit/scripts/ticket_scan.py` (no flags) first — a read-only report that
 categorizes every `Status: OPEN` ticket in `change_requests\`, listing any
 `verified_pass`/`operator_override` ticket under "ready to flip to DONE" and everything else under
 "other OPEN tickets." It edits nothing and never runs git. Don't re-derive the categorization by
 hand. For the "ready to flip" group, tell the user which tickets are ready and that
-`python toolkit/scripts/ticket_scan.py --mark-done` flips them (a local edit plus its own log line
+`<python_launcher> toolkit/scripts/ticket_scan.py --mark-done` flips them (a local edit plus its own log line
 per ticket; the flipped files ride along with the next `"checkpoint"`). Run `--mark-done` yourself
 only when the user asks for it; never hand-apply the flip. A `register` ticket
 (`Type: registration`) is handled by "Registration tickets" below instead. For a normal fix

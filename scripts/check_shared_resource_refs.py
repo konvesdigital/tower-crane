@@ -21,7 +21,7 @@ lives outside `shared_resources\\`) lists THIS host. Notify-only, never blocking
 never affects the exit code. See `templates\\shared_resources.md`'s "Per-host availability for
 pointer entries" for the ignore / connect now / proceed-and-re-ask remedy.
 
-Usage: python scripts\\check_shared_resource_refs.py [--project-root <path>]
+Usage: <python_launcher> scripts\\check_shared_resource_refs.py [--project-root <path>]
 Defaults --project-root to the current working directory. Prints [OK]/[FAIL]/[N/A]/[HOST-GAP]
 lines; exit 0 if nothing is broken (including "nothing adopted"), exit 1 if any adopted
 reference no longer resolves. A `[HOST-GAP]` alone never causes exit 1.

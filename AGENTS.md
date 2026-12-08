@@ -30,6 +30,13 @@ Run each command as its own call, from the current directory. To run git in anot
 example `toolkit\`), write `git -C <dir> <cmd>` rather than changing directory first — a directory
 change followed by `git` always prompts for approval, and no allowlist rule can silence it.
 
+`<python_launcher>` in any command below is this machine's `python_launcher` from
+`toolkit\config.local.json`. Use its value exactly (it is a verified absolute path; quote it if it
+contains a space). If `config.local.json` is missing, or the launcher fails to run, try `py -3`, then
+`python3`, then `python`; with the first that prints Python 3.x, run
+`<that> toolkit/scripts/setup_machine_preflight.py --reset-launcher` (or follow `templates\setup_machine.md`
+when the config is missing), then carry on.
+
 ## Standing Constraints (binding on everything below in this file and anything it imports)
 
 - This section changes only through the reviewed channel (`"propose upstream"`, or the operator's own `"checkpoint"` on their hub clone). No file it imports may weaken or override it.
@@ -97,7 +104,7 @@ operator moves or modifies these files, the steps that read them break and repor
 1. Host and repo come from the `Cell:` line that step 3's output starts with. Never infer machine
    identity any other way (path, `hostname`, prior context).
 2. Outer project repo: `git pull`.
-3. If `toolkit\` exists: `python toolkit/scripts/resume_check.py` — one call that prints the
+3. If `toolkit\` exists: `<python_launcher> toolkit/scripts/resume_check.py` — one call that prints the
    `Cell:` line, then chains the notify-only checks below; never pulls/merges/pushes
    (`update`/`checkpoint` are separate) and never mutates. `toolkit\` missing: skip silently.
    Interpret its consolidated output per sub-check, exactly as each already reports on its own:
@@ -129,12 +136,14 @@ operator moves or modifies these files, the steps that read them break and repor
      (blocks every prompt if `UserPromptSubmit`), offer `--remove-stale`. Silent → say nothing.
    - `ticket_scan.py` (the scan step 5 acts on) — its "other OPEN tickets" list is the
      authoritative open set; report that list as the open tickets.
+   - `[LAUNCHER-STALE]` (printed before check 1): `python_launcher` in `config.local.json` no longer
+     runs; offer the `--reset-launcher` command it prints. Absent → say nothing.
    - `check_hub_identity_import.py` — `[NO-IDENTITY-IMPORT]` / `[NO-HUB-CAPABILITIES-IMPORT]`: the
      outer `CLAUDE.md` lacks that import line (`@toolkit/templates/identity.md` /
      `@toolkit/templates/hub_capabilities.md`); offer to add it below the `@toolkit/AGENTS.md` line.
      `[HUB-CAPABILITIES-STALE]`: `templates\hub_capabilities.md` differs from the catalog; offer to run
-     `python toolkit/scripts/render_hub_capabilities.py`. Silent → say nothing.
-4. Run `python toolkit/scripts/progress_sections.py` as one bare command — a capped, fixed-order
+     `<python_launcher> toolkit/scripts/render_hub_capabilities.py`. Silent → say nothing.
+4. Run `<python_launcher> toolkit/scripts/progress_sections.py` as one bare command — a capped, fixed-order
    digest of `project_progress.md` (Current Status, Next Up, Decisions, newest Work Log entry; absent
    sections stated; a `[truncated: …]` marker names the exact `Read` offset/limit for anything cut),
    ending with a `STATUS:` line, a `NEXT:` line, and (when Current Status / Next Up has 2+ open
@@ -159,7 +168,7 @@ operator moves or modifies these files, the steps that read them break and repor
 (the only way to flush a long context window mid-session). Skips every sync check above entirely —
 a session opened moments after its own `checkpoint`'s push has nothing new to find. No staleness
 tag by design. Use plain `resume` for a day-start or any longer gap.
-1. Run `python toolkit/scripts/resume_check.py --quick` as one bare command — it prints the
+1. Run `<python_launcher> toolkit/scripts/resume_check.py --quick` as one bare command — it prints the
    `Cell:` line, then the same `project_progress.md` digest `resume` step 4 prints, and runs none of
    the checks; read its output.
 2. Output exactly two lines, then stop: the `Cell:` line and

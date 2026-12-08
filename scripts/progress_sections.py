@@ -5,7 +5,7 @@ resume_digest.py against this hub's outer root, so the hub and every connected p
 progress file through the same capped, fixed-order digest (Current Status, Next Up, Decisions,
 newest Work Log entry, with absent sections stated and every truncation marked).
 
-Usage: python progress_sections.py [--max-lines N] [--max-chars N]
+Usage: <python_launcher> progress_sections.py [--max-lines N] [--max-chars N]
 """
 
 import sys

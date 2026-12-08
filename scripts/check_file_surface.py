@@ -67,8 +67,8 @@ Nine checks, seven hard-fail, two soft-flag:
                                                   or `toolkit_private\\` - these are toolkit-documented
                                                   mechanism names every hub eventually has.
 
-Usage: python scripts\\check_file_surface.py --base-sha <sha> --head-sha <sha>
-       python scripts\\check_file_surface.py --base-sha origin/main --head-sha worktree
+Usage: <python_launcher> scripts\\check_file_surface.py --base-sha <sha> --head-sha <sha>
+       <python_launcher> scripts\\check_file_surface.py --base-sha origin/main --head-sha worktree
 Run from anywhere; always resolves paths against this toolkit\\ repo, not the caller's cwd.
 
 --head-sha worktree compares base_sha directly against the on-disk working tree (staged +

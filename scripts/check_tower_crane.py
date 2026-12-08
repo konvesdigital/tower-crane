@@ -68,7 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import (
     get_shared_config, get_expanded_optin, get_dispatch_optin, materialize_skill_stub,
     HUB_POINTER_IMPORT_LINE, HUB_POINTER_RELPATH, HUB_DISPATCH_RELPATH, HUB_DISPATCH_TEMPLATE,
-    parse_hub_pointer, dead_hook_tools, normalize_crlf,
+    parse_hub_pointer, dead_hook_tools, normalize_crlf, launcher_hint,
 )
 from guidance_lib import read_sections, write_section, SECTION_CHECKER
 from registry_lib import parse_registry, effective_scope, host_path, reconcile_scope_floor
@@ -368,6 +368,70 @@ def invoke_block_patcher_tests():
            'blind_clone' not in offered, f"offered={sorted(offered)}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def invoke_launcher_tests(config):
+    """python_launcher: the validator must accept a real interpreter and reject the values that
+    break a machine (bare names, missing files, the Windows Store stub), and this host's own
+    configured launcher must be usable. A failing host check is a WARN with the one-command repair,
+    the same finding resume prints as [LAUNCHER-STALE]."""
+    from config_lib import check_launcher, running_interpreter
+    print()
+    print("--- python_launcher: validation and this host's value ---")
+    cases = [
+        ('the running interpreter is accepted', running_interpreter(), 'ok'),
+        ('a bare name is flagged', 'python', 'bare-name'),
+        ('a missing file is flagged', 'C:/no/such/dir/python.exe', 'missing'),
+        ('an empty value is flagged', '', 'missing'),
+    ]
+    for label, value, want in cases:
+        got = check_launcher(value)[0]
+        report('PASS' if got == want else 'FAIL', f"python_launcher check: {label} (got '{got}')")
+    status, detail = check_launcher(config.get('python_launcher', ''))
+    if status == 'ok':
+        report('PASS', f"this host's python_launcher runs: {detail}")
+    else:
+        report('WARN', f"this host's python_launcher is not usable ({status}): {detail}. "
+                       f"Fix: <python_launcher> toolkit/scripts/setup_machine_preflight.py --reset-launcher")
+
+
+# Executable-position bare python: `python <path-ish>` where the next token is a quoted/relative
+# toolkit path, a <placeholder>, or a .py file. Procedure prose, templates and printed hints must say
+# <python_launcher> (or the configured value) instead.
+LITERAL_PYTHON_RE = re.compile(
+    r'(?<![\w<./\\-])python3?(?:\.exe)? +"?(?:<|toolkit[/\\]|scripts[/\\]|hooks[/\\]|[\w./\\-]+\.py\b)')
+# Files that legitimately name python: this check's own fixtures, CI workflows (setup-python
+# guarantees it on the runner), and the design docs (bookkeeping, not instructions).
+LITERAL_PYTHON_SKIP = {'check_tower_crane.py'}
+
+
+def invoke_literal_python_lint():
+    """No shared file may tell an agent or a user to run a bare `python`/`python3`: the interpreter
+    is per-machine (`python_launcher`), so a hard-coded name works on some hosts and fails on others."""
+    print()
+    print("--- No hard-coded python command in procedures, templates or script output ---")
+    roots = [SHARED_ROOT / 'AGENTS.md', SHARED_ROOT / 'README.md', SHARED_ROOT / 'MENU.md']
+    roots += sorted(SHARED_ROOT.glob('agents_*.md'))
+    roots += [p for p in sorted((SHARED_ROOT / 'templates').rglob('*'))
+              if p.suffix in ('.md', '.tmpl', '.json') and p.is_file()]
+    roots += [p for p in sorted((SHARED_ROOT / 'scripts').glob('*.py')) if p.name not in LITERAL_PYTHON_SKIP]
+    roots += [p for p in sorted((SHARED_ROOT / 'hooks').glob('*.py'))]
+    hits = []
+    for p in roots:
+        try:
+            text = p.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith('#!'):
+                continue
+            if LITERAL_PYTHON_RE.search(line):
+                hits.append(f"{p.relative_to(SHARED_ROOT)}:{n}: {line.strip()[:110]}")
+    if hits:
+        for h in hits:
+            report('FAIL', f"[LITERAL-PYTHON] {h}")
+    else:
+        report('PASS', "no bare python/python3 command in procedure prose, templates or script output")
 
 
 def invoke_duplicate_hook_tests():
@@ -911,7 +975,7 @@ def check_hub_self_use_skills(config):
             if actual != expected:
                 report('FAIL', f"Hub self-use skill '{name}' (.claude/skills/{name}/SKILL.md) has drifted "
                                 f"from the canonical source.")
-                print(f"        fix: re-run `python scripts\\self_hooks.py --enable {name}` to refresh it.")
+                print(f"        fix: re-run `{launcher_hint()} scripts\\self_hooks.py --enable {name}` to refresh it.")
             else:
                 report('PASS', f"'{name}' matches canonical source.")
     if not found_any:
@@ -1188,6 +1252,8 @@ def main():
         invoke_rescaffold_test(config, this_host)
         invoke_duplicate_hook_tests()
         invoke_crlf_comparison_tests()
+        invoke_launcher_tests(config)
+        invoke_literal_python_lint()
     if not args.skip_reference:
         invoke_reference_scan(config, this_host, args.consumer, args.write_guidance, head_sha, today)
         check_hub_self_use_skills(config)

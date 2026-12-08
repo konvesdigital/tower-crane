@@ -16,7 +16,7 @@ Buckets every remaining reference/tool row:
 Notify-only - never mutates, exit code always 0. The write/negotiate half is the "register host"
 procedure in agents_continuity.md, not this script.
 
-Usage: python scripts\\check_shared_resource_hosts.py (run from inside toolkit\\, or anywhere - the
+Usage: <python_launcher> scripts\\check_shared_resource_hosts.py (run from inside toolkit\\, or anywhere - the
 hub root is computed from this file's own location, not the current working directory).
 """
 

@@ -35,7 +35,7 @@ pushes toolkit\\ - that's the gated `update` action, run only in a session opene
 hub) and always exit 0. Run this AFTER `git pull`, as its own call: step 2 audits project files and
 step 6 reads project_progress.md, both of which a pull can change.
 
-Usage: python consumer_resume_check.py [--project-root <path>]   (defaults to the current directory)
+Usage: <python_launcher> consumer_resume_check.py [--project-root <path>]   (defaults to the current directory)
 Run from anywhere; resolves the hub's toolkit\\ folder relative to this script's own location, not
 the caller's cwd.
 """
@@ -48,7 +48,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import get_shared_config, cell_line
+from config_lib import get_shared_config, cell_line, check_launcher, running_interpreter
 import resume_digest
 from readiness import registry_slug_for, registry_entry_for
 
@@ -135,6 +135,10 @@ def main():
 
     cfg = get_shared_config(SHARED_ROOT)
     launcher = cfg['python_launcher']
+    launcher_status, launcher_detail = check_launcher(launcher)
+    if launcher_status != 'ok':
+        # The interpreter running this script is proof a working one exists; use it for the checks.
+        launcher = running_interpreter() or launcher
     slug = registry_slug_for(args.project_root)
     entry = registry_entry_for(args.project_root)
     # Both forms a ticket's text uses (display name + slug), taken from the registry - never guessed.
@@ -154,6 +158,11 @@ def main():
 
     print("=== consumer_resume_check.py - consolidated consumer resume checks ===")
     print(cell_line(args.project_root))
+    if launcher_status != 'ok':
+        print(f"[LAUNCHER-STALE] the hub's python_launcher is not usable on this host "
+              f"({launcher_status}): {launcher_detail}.")
+        print(f"  Fix (run from the hub): `{running_interpreter()} <hub root>/toolkit/scripts/"
+              f"setup_machine_preflight.py --reset-launcher`.")
     if not slug:
         print(f"[UNREGISTERED] no consumers\\ entry lists this host at {args.project_root} - "
               "steps that need the registry are skipped (check the path, or run `connect project`).")

@@ -29,7 +29,7 @@ Size cap: each section prints at most --max-lines lines (default 60) and --max-c
 Read project_progress.md offset=<A> limit=<B> for the rest]`. Nothing is ever cut without that
 marker.
 
-Usage: python resume_digest.py --project-root "<absolute project root>" [--max-lines N] [--max-chars N]
+Usage: <python_launcher> resume_digest.py --project-root "<absolute project root>" [--max-lines N] [--max-chars N]
 Always exits 0 for a readable project_progress.md (a missing one prints a plain [ABSENT] line).
 """
 

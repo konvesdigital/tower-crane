@@ -88,7 +88,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_lib import get_shared_config
+from config_lib import get_shared_config, launcher_hint
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 LAST_REVIEWED_PATH = SHARED_ROOT / '.last_reviewed_sha'
@@ -435,11 +435,12 @@ def cmd_check(cfg):
           "plain-language assessment - never the diff alone, never a verdict alone, and never "
           "relying on this tool output alone to convey it, since tool call results are not "
           "guaranteed visible to the user. Then:")
-    print("  python scripts\\update_toolkit.py --approve                    (approve ALL pending commits)")
-    print("  python scripts\\update_toolkit.py --approve --through <n>      (approve only through "
+    _l = launcher_hint()
+    print(f"  {_l} scripts\\update_toolkit.py --approve                    (approve ALL pending commits)")
+    print(f"  {_l} scripts\\update_toolkit.py --approve --through <n>      (approve only through "
           "item <n> in the list above - the rest stay queued; running `update` again later reviews "
           "just the remainder)")
-    print("  python scripts\\update_toolkit.py --reject                     (discard this round; "
+    print(f"  {_l} scripts\\update_toolkit.py --reject                     (discard this round; "
           "nothing was merged)")
 
 

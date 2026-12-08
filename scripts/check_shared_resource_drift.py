@@ -17,7 +17,7 @@ cosmetic edit as drift too; it never under-fires.
 A stub with no index-sha256 in its marker (an insight-kind adoption, a pre-existing stub, or a
 `tool` entry adopted as free-text prose) is out of scope, not a failure.
 
-Usage: python scripts\\check_shared_resource_drift.py [--project-root <path>]
+Usage: <python_launcher> scripts\\check_shared_resource_drift.py [--project-root <path>]
 Defaults --project-root to the current working directory. Prints [OK]/[DRIFT]/[N/A] lines.
 Always exits 0. On [DRIFT], the acting agent should re-read the source entry, compare its current
 topic footprint against the stub's existing trigger description, and - only if it's actually

@@ -42,13 +42,13 @@ actually invoked.
       sentence, then the rest in this order — what changed (name files/scripts, not process), what
       was NOT run or verified (omit if everything was), and a final `Next:` sentence. Total cap:
       10 lines including the header, wrapped at 100 columns. Then run
-      `python toolkit/scripts/work_log_entry_check.py --project-root "<this hub's absolute root>"`; on `[OVER-CAP]`/`[BAD-HEADER]`,
+      `<python_launcher> toolkit/scripts/work_log_entry_check.py --project-root "<this hub's absolute root>"`; on `[OVER-CAP]`/`[BAD-HEADER]`,
       shorten or fix the entry and re-run until it prints `[OK]`; on `[STALE-MARKER]`, delete or
       rewrite the named item per the rule above and re-run.
    - Do NOT prune or move older entries automatically — only "archive" does that.
 2. Git mechanics for both repos — mechanized (mechanical
    steps live in the script, same split as `update_toolkit.py` keeps below):
-   `python toolkit/scripts/checkpoint_git.py --message "<summary>"` (`<summary>` = the title of the Work
+   `<python_launcher> toolkit/scripts/checkpoint_git.py --message "<summary>"` (`<summary>` = the title of the Work
    Log entry step 1 just prepended, copied verbatim). Handles, for
    both the outer project repo and the inner `toolkit\` repo in one call: staging, the
    leak-scan-first gate, the Standing Constraints disclosure guardrail, commit, push, and (after a
@@ -106,7 +106,7 @@ Two legs, run together every time: Work Log relocation (1-5) and Current Status/
 only does a light fold-in. Only Work Log, Current Status, and Next Up are ever touched — the
 Decisions table stays live state in `project_progress.md` always.
 
-Run `python toolkit/scripts/archive_candidates.py --project-root "<absolute project root>"` as one
+Run `<python_launcher> toolkit/scripts/archive_candidates.py --project-root "<absolute project root>"` as one
 bare command first; its output drives both legs.
 
 Work Log leg:
@@ -155,7 +155,7 @@ Current Status / Next Up triage leg:
 **"update"** — pulls `toolkit\`'s `origin` remote under a diff-review trust gate. User-initiated
 only; mechanical steps live in `scripts\update_toolkit.py`, diff review/assessment below is manual
 judgment.
-1. Run `python toolkit/scripts/update_toolkit.py --check`.
+1. Run `<python_launcher> toolkit/scripts/update_toolkit.py --check`.
 2. "Already up to date": nothing else to do.
 3. `[ABORT]` (remote-identity mismatch — `origin`'s URL no longer matches upstream): stop, report
    verbatim, get explicit confirmation before anything else. Never assume it's benign.
@@ -168,7 +168,7 @@ judgment.
    destructive/obfuscated/exfiltration-shaped/inconsistent with the file's stated purpose? **Show
    both the literal diff and your assessment together, always** (`trust_and_values_draft.md` Part 1
    §4) — quoted verbatim in your own chat-visible response (a fenced code block for anything non-trivial), never tool output alone.
-6. Ask whether to approve. Everything shown: `python toolkit/scripts/update_toolkit.py --approve` (also
+6. Ask whether to approve. Everything shown: `<python_launcher> toolkit/scripts/update_toolkit.py --approve` (also
    runs a post-merge `check_tower_crane.py`, auto-rolling back on failure before
    `last_reviewed_sha` advances). Only the leading items: `--approve --through <n>` (`<n>` = last
    approved item's 1-based index) — the rest stay queued. On no: `--reject` — a fully supported,
@@ -198,7 +198,7 @@ authoring-assistant behavior described below.
    Checkpoint 2, `scripts/check_agents_pr_gate.py`):
    a. **Silently auto-fix the frontmatter** (`scope`/`capabilities`/`human_review_required`) to
       match the new content. Never touch Standing Constraints wording here — governed by (b).
-   b. Run `python toolkit/scripts/check_standing_constraints.py` (verbatim compare against `main`).
+   b. Run `<python_launcher> toolkit/scripts/check_standing_constraints.py` (verbatim compare against `main`).
       `[UNCHANGED]`: continue silently. `[CHANGED]`: a standing-constraint edit — surface the
       before/after text as a warning and get explicit confirmation this is deliberate.
       **Overridable warning, not a hard block.**
@@ -225,7 +225,7 @@ full entry content. User-initiated only, never triggered by `checkpoint`.
    entries are worth pushing right now.
 2. **Author a pointer-only file** — one line per selected entry (e.g. `<Name> — <one-line hook>,
    say "shared resources" to review`). Never the full entry content.
-3. **Push**: `python toolkit/scripts/broadcast_guidance.py --broadcast <file.md>` (all consumers, or
+3. **Push**: `<python_launcher> toolkit/scripts/broadcast_guidance.py --broadcast <file.md>` (all consumers, or
    `--consumer <slug>` for one). Confirm the drafted file with the user first.
 4. **Land** — nothing further here; the resume-time compliance check surfaces it on its own.
 
@@ -233,7 +233,7 @@ full entry content. User-initiated only, never triggered by `checkpoint`.
 from, instead of waiting for `check_shared_resource_refs.py`'s per-adoption `[HOST-GAP]` check to
 catch each one separately, one already-adopting consumer project at a time. User-initiated, any
 time — also run automatically as `setup_machine.md` Step 8a on a newly connected machine.
-1. Run `python toolkit/scripts/check_shared_resource_hosts.py` — notify-only,
+1. Run `<python_launcher> toolkit/scripts/check_shared_resource_hosts.py` — notify-only,
    catalog-wide, exit 0 always. Buckets every non-`Archived`, non-`insight` catalog row as `[OK]`
    (already registered here — skip silently), `[UNREGISTERED]` (has a `Hosts:` block, this host
    isn't in it), `[ANY]` (carries `**Hosts:** any` — skip silently), `[BAD-ANY]` (a `tool` with the
@@ -263,14 +263,14 @@ registry's `opted_in:` row. It also lists every deviation in each consumer's `CL
 `## Tower Crane In Use` / `## Shared Workflow Protocol` block from what the current template would produce
 (`CLAUDE.md block deviations`), each with the exact text that patching removes and what goes in; the
 consumer's own `update` lists the same items (same code, `scan_consumer_update.py`).
-1. `python toolkit/scripts/update_consumers.py` (optionally `--consumer <slug>`) — indexed list across
+1. `<python_launcher> toolkit/scripts/update_consumers.py` (optionally `--consumer <slug>`) — indexed list across
    every locally-reachable consumer (Federate: other hosts skip silently); show it with its
    REMOVE / REPLACE / ADD / FIX BY HAND headings intact, ask what to apply. Private tools a consumer
    never opted into are not numbered (one "Optional, not listed" line per consumer, relayed as
    information only; `--include-optional`, on the `--apply` call too, lists them).
    For block deviations say plainly that patching removes the custom text shown (custom text can break
    Tower Crane) and that `all` is the recommended answer.
-2. `python toolkit/scripts/update_consumers.py --apply <numbers-or-'all'>` — writes each touched project
+2. `<python_launcher> toolkit/scripts/update_consumers.py --apply <numbers-or-'all'>` — writes each touched project
    plus its `consumers\<slug>.md` registry entry directly (no filing ticket needed), commits and pushes
    in the consumer's own repo, then run `toolkit/scripts/check_tower_crane.py` to confirm it validates
    clean.

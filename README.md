@@ -168,7 +168,7 @@ yourself:
 **What `setup_machine.md` and `AGENTS.md` actually do — verify this yourself before running
 anything, rather than taking this description on faith:**
 
-`setup_machine.md` only ever: checks version numbers (`python --version`, `git --version`) and
+`setup_machine.md` only ever: checks version numbers (the Python launcher's, `git --version`) and
 tells you plainly if something's missing, without installing anything itself; asks you to confirm
 or supply values (a hostname label, a folder location, your git identity) instead of guessing; shows
 you the complete config file it wants to write and waits for your explicit go-ahead before writing

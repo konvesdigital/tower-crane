@@ -82,7 +82,7 @@ Crane itself) shows that note in `--list` and the status mirror; it stays off un
 4. When the change deletes a tool's hook script, delete its `templates\optins\<tool>.json` in the
    same change, then run `"update consumers"` and apply the `Retired hooks to remove` items so no
    consumer keeps an entry for the deleted script. On this hub's own machine run
-   `python toolkit/scripts/self_hooks.py --remove-stale`. A machine that is not connected here
+   `<python_launcher> toolkit/scripts/self_hooks.py --remove-stale`. A machine that is not connected here
    (another host) gets the same item the next time `update consumers` runs there, so name each
    such consumer in the Work Log entry. An entry left behind errors on every firing, and a
    `UserPromptSubmit` one blocks every prompt in that project.

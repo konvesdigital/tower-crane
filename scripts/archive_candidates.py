@@ -21,7 +21,7 @@ Current Status / Next Up buckets (first rule that matches wins - the order IS th
 A mixed item is classified whole; trimming it to its residue first (procedure step 7) can still
 move it, so treat this table as the starting classification, not the final one.
 
-Usage: python archive_candidates.py --project-root "<absolute project root>"
+Usage: <python_launcher> archive_candidates.py --project-root "<absolute project root>"
 Always exits 0 for a readable project_progress.md.
 """
 
