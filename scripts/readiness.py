@@ -69,6 +69,22 @@ def registry_slug_for(project_root):
     return Path(entry['file']).stem if entry else None
 
 
+def nested_repos(root, max_depth=2):
+    """Relative paths of folders below root (to max_depth) that hold their own .git directory.
+    A .git *file* (submodule, worktree) is not counted."""
+    skip = {'.git', '.claude', 'node_modules', '.venv', 'venv'}
+    found = []
+    for dirpath, dirs, _files in os.walk(root):
+        rel = Path(dirpath).relative_to(root)
+        depth = len(rel.parts)
+        if depth and '.git' in dirs:
+            found.append(rel.as_posix())
+            dirs[:] = []
+            continue
+        dirs[:] = sorted(d for d in dirs if d not in skip) if depth < max_depth else []
+    return found
+
+
 def check(project_root):
     """List of (status, item, detail) for one project on this machine."""
     root = Path(project_root)
@@ -118,6 +134,12 @@ def check(project_root):
                         "(`checkpoint`)"))
         else:
             out.append(('OK', 'setup committed', 'clean'))
+
+    for rel in nested_repos(root):
+        out.append(('NOTE', 'nested repo',
+                    f"'{rel}/' has its own .git - `checkpoint` and `resume` here do not commit, push "
+                    "or pull its history. It is part of this project: ask the user whether to combine "
+                    "it or keep it separate before adding it to .gitignore or to a commit"))
 
     state = _claude_project_state(root)
     if state is None:

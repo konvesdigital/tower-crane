@@ -135,6 +135,12 @@ automated pass picks up a registration ticket. What the entry does depends on th
 - **Toolkit skill** (`update`, `commands`, `capability_relationships`): `relocate.py` and
   `check_tower_crane.py` both work from the stubs present in `.claude\skills\`, so neither needs the
   entry. The entry is the hub's record of what this project adopted.
+**Category subscription (private skills).** Adopting a category's current skills does not bring in
+skills added to it later. If an applied private skill's stub has a `category:` line and the scan did
+not tag it `subscribed`, ask once per category: "Adopt the entire <category> category, including
+skills added to it later?" On yes, have the same ticket ask the hub to add that category to this
+project's `private_categories:`.
+
 **Not needed** for a flat `@import`-only protocol piece like `compliance` (a live reference,
 nothing copied to go stale — registry write-back only matters for content that's actually copied).
 
