@@ -13,6 +13,10 @@ consumer the same automatic way but stays in this machine's own outer repo, neve
 **Language:** consumer-runtime scripts (hooks, subagents) are cross-platform Python by default;
 this repo's maintainer scripts are Python throughout too.
 
+**File comparisons:** compare file contents through `config_lib.py`'s `normalize_crlf` or
+`newline_variant_hashes`, since a checkout may use different line endings from the file that was
+written.
+
 **Comments:** input/output logic only — no why-this-exists, no history, no worked examples, no
 citation of the design doc or incident that motivated it. A script is only ever reached by way of a
 prose procedure that already carries that context ("run `X.py`"); it never needs to re-justify
