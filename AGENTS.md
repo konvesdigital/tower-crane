@@ -122,7 +122,7 @@ operator moves or modifies these files, the steps that read them break and repor
      assume it needs fixing — may be intentionally single-host-only. Silent → say nothing.
    - `check_shared_resource_catalog.py` (`shared_resources\CATALOG.md`/`resource_relationships.yaml`
      internal consistency — added 2026-09-02, resume-only, never runs at `quick resume`) — any `[!]`
-     line names a broken `File` reference, a `Tier` value with no matching tier definition, or a
+     line names a malformed catalog row, a broken `File` reference, a `Tier` value with no matching tier definition, or a
      graph edge pointing at a name no `CATALOG.md` row resolves to; mention it and offer to fix the
      named file (a hand edit, not a script-driven repair — the check only detects, per its own
      docstring). Silent (the "no catalog/graph inconsistencies found" line) → say nothing.

@@ -3,7 +3,7 @@
 check_shared_resource_catalog.py - internal-consistency checks for shared_resources\\CATALOG.md
 and shared_resources\\resource_relationships.yaml.
 
-Six checks, all notify-only:
+Seven checks, all notify-only:
 
 1. File column - every CATALOG.md row's `File` cell must resolve to a real file in
    shared_resources\\, active or archived.
@@ -27,6 +27,8 @@ Six checks, all notify-only:
    row whose entry has none (hub-resident `any`, insight) must carry no leading `[..]` tag. The SEO
    stubs read CATALOG.md directly, so the tag is how they learn which machines have an entry.
 
+7. Row shape - every CATALOG.md table row must start with `|` and have exactly 8 cells.
+
 Message format leads with the practical effect on what Claude will or won't do; the technical
 cause is included secondarily.
 
@@ -49,7 +51,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_shared_resource_hosts import parse_catalog
+from check_shared_resource_hosts import parse_catalog, find_malformed_rows
 from check_shared_resource_refs import parse_hosts_block
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
@@ -370,7 +372,12 @@ def main():
         print("[N/A] no shared_resources\\CATALOG.md found - nothing to check.")
         sys.exit(0)
 
-    rows = parse_catalog(CATALOG_PATH.read_text(encoding='utf-8'))
+    catalog_text = CATALOG_PATH.read_text(encoding='utf-8')
+    rows = parse_catalog(catalog_text)
+    row_fails = [
+        f'The shared resource checks skip or misread CATALOG.md line {line_no} because {problem}. '
+        'Fix: restore the row to 8 cells between "|" characters, with no "|" inside a cell.'
+        for line_no, problem in find_malformed_rows(catalog_text)]
     tiers_by_category, identity_eligible, edges = ({}, {}, [])
     if RELATIONSHIPS_PATH.exists():
         tiers_by_category, identity_eligible, edges = parse_relationships(
@@ -384,19 +391,22 @@ def main():
     path_fails = check_absolute_paths(rows)
     tag_fails = check_host_tags(rows)
 
+    for message in row_fails:
+        print(f"[!] {message}")
     for _, _, message in (file_fails + tier_mismatches + undeclared_identity + edge_fails
                           + path_fails + tag_fails):
         print(f"[!] {message}")
 
     total = (len(file_fails) + len(tier_mismatches) + len(undeclared_identity) + len(edge_fails)
-             + len(path_fails) + len(tag_fails))
+             + len(path_fails) + len(tag_fails) + len(row_fails))
     print()
     if total:
         print(f"=== {total} issue(s) found across {len(rows)} catalog row(s)/{len(edges)} edge(s): "
               f"{len(file_fails)} broken file reference(s), {len(tier_mismatches)} tier "
               f"mismatch(es), {len(undeclared_identity)} undeclared identity_eligible categor"
               f"y(ies), {len(edge_fails)} broken edge(s), {len(path_fails)} absolute path(s), "
-              f"{len(tag_fails)} host tag mismatch(es) (notify only, not a failure) ===")
+              f"{len(tag_fails)} host tag mismatch(es), {len(row_fails)} malformed row(s) "
+              "(notify only, not a failure) ===")
     else:
         print(f"=== no catalog/graph inconsistencies found across {len(rows)} catalog row(s)/"
               f"{len(edges)} edge(s) ===")

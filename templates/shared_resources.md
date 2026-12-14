@@ -628,8 +628,8 @@ exact moment it's needed.
 
 1. **Narrate what happened, unprompted, in one pass** — every `shared_resources\`-adjacent read or
    tool call actually made (this session, or the task in question), what surfaced it, and whether
-   that was the right call. Produce this table shape proactively, in one reply, rather than waiting
-   for it to be drawn out across several separate asks.
+   that was the right call. Present it as a table with one row per read or tool call and the columns
+   "What was read", "What surfaced it" and "Right call?", in one reply.
 2. **Compare against what plausibly should have fired** — the same Category/Tier peers,
    `CATALOG\*.md` rows, and `resource_relationships.yaml` graph neighbors of whatever was actually
    read — and name anything not read that arguably should have been.

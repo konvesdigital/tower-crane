@@ -35,7 +35,7 @@ CATALOG_PATH = PROJECT_ROOT / 'shared_resources' / 'CATALOG.md'
 def parse_catalog(catalog_text):
     """Parse shared_resources\\CATALOG.md's table (Name | Kind | File | Category | Tier |
     Description | Added | Status). Returns a list of dicts; skips the header and separator rows.
-    Malformed rows (fewer than 8 cells) are silently skipped."""
+    Rows with fewer than 8 cells are skipped; find_malformed_rows() names them."""
     rows = []
     lines = [l for l in catalog_text.splitlines() if l.strip().startswith('|')]
     for line in lines[2:]:  # [0] header, [1] '---' separator
@@ -47,6 +47,24 @@ def parse_catalog(catalog_text):
                      'category': category, 'tier': tier, 'description': description,
                      'status': status})
     return rows
+
+
+def find_malformed_rows(catalog_text):
+    """Return [(line_number, problem)] for each table line parse_catalog() drops or misreads: a row
+    without exactly 8 cells, or a line below the header separator that has `|` but no leading `|`."""
+    found = []
+    table_lines = 0
+    for line_no, line in enumerate(catalog_text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith('|'):
+            table_lines += 1
+            if table_lines > 2:
+                count = len(stripped.strip('|').split('|'))
+                if count != 8:
+                    found.append((line_no, f'it has {count} cells instead of 8'))
+        elif table_lines >= 2 and '|' in stripped:
+            found.append((line_no, 'it does not start with "|"'))
+    return found
 
 
 def main():

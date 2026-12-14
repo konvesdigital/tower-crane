@@ -507,6 +507,26 @@ def invoke_crlf_comparison_tests():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def invoke_catalog_row_tests():
+    """Pass A: find_malformed_rows returns the line number of each bad CATALOG.md row."""
+    print()
+    print("--- Pass A: malformed shared resource catalog rows ---")
+    from check_shared_resource_hosts import find_malformed_rows
+    head = ("Prose with a | pipe.\n\n| Name | Kind | File | Category | Tier | Description | Added | Status |\n"
+            "|---|---|---|---|---|---|---|---|\n")
+    good = "| A | insight | `a.md` | | | text | 2026-01-01 | |\n"
+
+    def case(name, row, expected):
+        got = [line_no for line_no, _ in find_malformed_rows(head + good + row)]
+        report('PASS' if got == expected else 'FAIL',
+               f"catalog rows / {name}" + ('' if got == expected else f" : got {got}"))
+
+    case('well-formed table is quiet', good, [])
+    case('a lost cell is flagged', "| B | insight | `b.md` | | text | 2026-01-01 | |\n", [6])
+    case('an extra pipe is flagged', "| B | insight | `b.md` | | | x | y | 2026-01-01 | |\n", [6])
+    case('a lost leading pipe is flagged', "B | insight | `b.md` | | | text | 2026-01-01 | |\n", [6])
+
+
 def invoke_rescaffold_test(config, this_host):
     """Pass A: re-running new_consumer.py on an already-connected, pointer-form project must leave
     its settings.json (no repointed or duplicated hooks), CLAUDE.md and skill stubs byte-identical.
@@ -1275,6 +1295,7 @@ def main():
         invoke_rescaffold_test(config, this_host)
         invoke_duplicate_hook_tests()
         invoke_crlf_comparison_tests()
+        invoke_catalog_row_tests()
         invoke_launcher_tests(config)
         invoke_outer_scaffold_test(config)
         invoke_literal_python_lint()
