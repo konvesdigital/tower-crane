@@ -25,6 +25,15 @@ Source of truth: **`project_progress.md`** in the project root — same filename
 At session start read only the sections your project's tier uses, and don't re-derive facts
 already logged there.
 
+**What goes where.** `CLAUDE.md` holds how to work: standing constraints and behavior.
+`project_progress.md` holds what to do: overview, scope, plan, architecture and task definitions.
+Put the plan and task definitions under `## Phases`, and the rest under `## Overview`, both above the
+Work Log. Read `## Overview` when a task needs project background. Follow this split when writing,
+merging or restructuring these files.
+
+**Exception:** if the user has said this is a one-off or limited-scope engagement, or that its task
+definitions belong in `CLAUDE.md`, leave them there and record that under Decisions.
+
 ### Two tiers — pick the shape that fits the work
 
 Use the **base** shape by default; add **expanded** sections only when the work is genuinely
