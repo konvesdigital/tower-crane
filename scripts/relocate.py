@@ -82,7 +82,9 @@ COMMIT_LABELS = {
     'committed-pushed': '  [git] committed and pushed in this consumer\'s own repo.',
     'committed-no-remote': '  [git] committed in this consumer\'s own repo (no origin remote to push to).',
     'commit-failed': None,   # commit_consumer_changes() already logged the warn line itself
-    'push-failed': None,     # ditto
+    'unpushed': None,   # warn line already logged; next run retries
+    'diverged': None,
+    'pushed': '  [git] earlier unpushed commit(s) pushed in this consumer\'s own repo.',
     # A real divergence was auto-resolved by
     # resetting and regenerating this host's own Tower-Crane-owned values - never a text merge.
     # _reconcile_diverged_push() already logged the detail; this is just the summary line.

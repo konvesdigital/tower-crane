@@ -158,17 +158,17 @@ ordinary case.
    (the same lightweight cross-reference shape a regression ticket already uses with
    `Regression of:`). This still isn't a mandate — the shared repo's session owns the final call on
    whether it becomes the default, same as any other proposal.
-3. Commit it via the hub's own hardened commit script, never raw `git add`/`commit`/`push` directly
-   (fragile, and skips the leak-scan-first gate this script already runs):
+3. Commit and push exactly that file with the hub's own commit script, never raw
+   `git add`/`commit`/`push` directly:
    ```
-   <python_launcher> "<hub root>/toolkit/scripts/checkpoint_git.py" --message "File ticket: <slug>"
-   --include "change_requests/<filename>.md"
+   <python_launcher> "<hub root>/toolkit/scripts/git_publish.py" --repo "<hub root>" --path "change_requests/<filename>.md" --message "File ticket: <slug>"
    ```
-   (`--include` names your new ticket file explicitly, with forward slashes — the script treats any other untracked file
-   in the hub root as a conscious decision it won't make for you, so it can't accidentally sweep in
-   something unrelated.) Filing isn't done until the ticket reaches the hub root repo's GitHub
-   remote — an uncommitted file sitting on your own disk never reaches the shared side. This
-   requires write access to that repo, not just read.
+   (`--path` names your ticket file, forward slashes, and the script adds only that path, so nothing
+   else in the hub root is touched.) Read the one status line it prints. `[COMMITTED-PUSHED]` means
+   the ticket reached the hub root repo's GitHub remote. `[UNPUSHED]` means the ticket is committed on
+   this disk only: report the printed reason, and re-running the same command retries the push. Filing
+   isn't done until it is pushed — a ticket sitting on your own disk never reaches the shared side.
+   This requires write access to that repo, not just read.
 4. Do **not** apply the fix yourself, and do **not** edit the shared repo's progress doc. Your
    job ends at filing until the shared repo ships a fix.
 
@@ -203,12 +203,11 @@ test on your side:
   above is about your own unprompted judgment when you lack cross-project context, not about
   overriding what the operator directly tells you to do.
 
-Either way, commit that edit the same way as filing (step 3 above) — never raw git directly:
+Either way, commit that edit the same way as filing (step 3 above):
 ```
-<python_launcher> "<hub root>/toolkit/scripts/checkpoint_git.py" --message "<slug>: verify/override"
+<python_launcher> "<hub root>/toolkit/scripts/git_publish.py" --repo "<hub root>" --path "change_requests/<filename>.md" --message "<slug>: verify/override"
 ```
-This ticket file is already tracked, so no `--include` is needed — an unpushed verify line never
-reaches the shared side otherwise.
+An unpushed verify line never reaches the shared side, so check the status line the same way.
 
 **Multi-user attribution:** if more than one person works in this project (or files against this
 hub), name yourself alongside the project in the line — e.g. `<name> (<this project>) verified

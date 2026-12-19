@@ -37,6 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import get_shared_config
 import ticket_scan
+import git_publish as gp
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 # The outer (private) repo - change_requests\/project_progress.md live here.
@@ -180,9 +181,12 @@ def process_one_ticket(ticket, cfg, state):
         f"- {today} — automation: fix applied (commit {sha} in toolkit\\), affects: {affects}; "
         f"awaiting {affects} verify.",
     )
-    _git(['add', str(ticket.path.relative_to(PROJECT_ROOT))], cwd=PROJECT_ROOT)
-    _git(['commit', '-m', f"Ticket bookkeeping: {ticket.slug} fix applied"], cwd=PROJECT_ROOT)
-    _git(['push', 'origin', 'main'], cwd=PROJECT_ROOT)
+    pub = gp.publish(PROJECT_ROOT, message=f"Ticket bookkeeping: {ticket.slug} fix applied",
+                     paths=[str(ticket.path.relative_to(PROJECT_ROOT))], log=print)
+    if not pub.ok:
+        # The commit stays local and the next tick's publish below retries it; the fix itself is
+        # already applied, so this tick still counts as done.
+        print(f"  [WARN] ticket log line committed but not pushed ({pub.kind or pub.status}): {pub.message}")
 
     ticket_scan.clear_attempts(state, ticket.slug)
     print(f"  [OK] fix applied (toolkit\\ commit {sha}) for {ticket.slug}.")
@@ -223,14 +227,13 @@ def main():
     tickets = ticket_scan.scan()
     bookkeeping = ticket_scan.mark_done(tickets, dry_run=args.dry_run)
     print(f"Mechanical bookkeeping: done_flipped={bookkeeping['done_flipped']}")
-    if bookkeeping['touched'] and not args.dry_run:
+    if not args.dry_run:
+        # Every tick, touched or not: a commit left unpushed by an earlier tick is retried here.
         rel = [str(p.relative_to(PROJECT_ROOT)) for p in bookkeeping['touched']]
-        try:
-            _git(['add'] + rel, cwd=PROJECT_ROOT)
-            _git(['commit', '-m', f"automation: ticket bookkeeping ({len(rel)} file(s))"], cwd=PROJECT_ROOT)
-            _git(['push', 'origin', 'main'], cwd=PROJECT_ROOT)
-        except subprocess.CalledProcessError as e:
-            print(f"  [ERROR] ticket bookkeeping commit/push failed: {e.stderr}")
+        pub = gp.publish(PROJECT_ROOT, message=f"automation: ticket bookkeeping ({len(rel)} file(s))",
+                         paths=rel, log=print)
+        if not pub.ok:
+            print(f"  [ERROR] ticket bookkeeping not pushed ({pub.kind or pub.status}): {pub.message}")
 
     state = ticket_scan.load_state()
     candidates = ticket_scan.needs_fix_candidates(tickets, state, max_attempts)[:max_tickets]

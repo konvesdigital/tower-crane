@@ -15,10 +15,12 @@ is always safe and runs automatically. A genuinely untracked file in either repo
 must be explicitly resolved (staged via --include/--include-all, or explicitly left alone via
 --skip-untracked) before anything is committed.
 
-Leak-scan-first ordering: toolkit\\'s pending changes (tracked + whichever untracked files get
-resolved into this round) are staged, then scanned against origin/main via
-check_file_surface.py's `--head-sha worktree` mode, before anything is committed anywhere. A FAIL
-unstages toolkit\\ and skips its commit/push for this run, but does not block the outer repo.
+Leak-scan-first ordering: toolkit\\ is published first, through git_publish.publish(). Its pending
+changes (tracked + whichever untracked files get resolved into this round) are staged, then scanned
+against origin/main via check_file_surface.py's `--head-sha worktree` mode (the gate), before
+anything is committed in either repo. A FAIL unstages toolkit\\ and skips its commit/push for this
+run, but does not block the outer repo. Every run also retries a commit whose push failed earlier,
+even when nothing new is staged.
 
 last_reviewed_sha self-heal: after a successful toolkit\\ push, this script advances
 update_toolkit.py's trust anchor (.last_reviewed_sha) to the new HEAD directly.
@@ -47,6 +49,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import get_shared_config
 import update_toolkit as ut
+import git_publish as gp
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
 OUTER_ROOT = TOOLKIT_ROOT.parent
@@ -76,14 +79,6 @@ def is_repo(root):
 
 def has_origin(root):
     return 'origin' in _git(root, ['remote']).stdout.split()
-
-
-def has_staged_changes(root):
-    """True if the index has anything staged right now. `git status --porcelain` has no
-    '--cached' flag (an easy mistake - git silently errors on it, which reads as 'nothing staged'
-    if the caller only checks stdout); `git diff --cached --quiet` is the correct check: exit 0 =
-    nothing staged, exit 1 = something is."""
-    return _git(root, ['diff', '--cached', '--quiet']).returncode != 0
 
 
 def tracked_dirty(root):
@@ -142,19 +137,6 @@ def resolve_untracked(untracked, include, include_all, skip_untracked):
     return to_stage, unresolved
 
 
-def describe_push_failure(stderr_text):
-    low = stderr_text.lower()
-    if 'non-fast-forward' in low or 'fetch first' in low or '[rejected]' in low:
-        return ("remote has commit(s) this clone doesn't have (non-fast-forward rejection) - run "
-                "`update`, then re-run `checkpoint` to retry the push.")
-    if ('could not read from remote' in low or 'permission denied' in low
-            or 'authentication failed' in low or 'could not resolve host' in low):
-        return "no remote access (auth/network/permissions) - check credentials and `git remote -v`."
-    if not stderr_text.strip():
-        return "push failed with no stderr output - inspect manually (`git -C <repo> push`)."
-    return f"push failed: {stderr_text.strip()}"
-
-
 def run_leak_scan(cfg):
     """Fetches origin, then runs check_file_surface.py against origin/main..worktree (staged +
     unstaged content already in toolkit\\'s index/working tree - the caller must have already
@@ -176,121 +158,81 @@ def run_standing_constraints_check(cfg):
     return out.lstrip().startswith('[CHANGED]'), out
 
 
-def toolkit_stage_and_leak_scan(cfg, to_stage):
-    """Phase 1 of the toolkit\\ side: stage (tracked + resolved-untracked) and run the leak-scan
-    gate - and nothing else. Split out from the commit/push phase below so this can run, and
-    complete, BEFORE either repo's commit step - the outer repo's own commit happens in
-    between this and toolkit_commit_push() in main(). Returns a dict: {'status': 'n/a'|'clean'|
-    'no-origin'|'leak-blocked'|'ready', 'changed_this_round': set()} (changed_this_round only set
-    when status is 'ready')."""
-    if not TOOLKIT_ROOT.exists() or not is_repo(TOOLKIT_ROOT):
-        return {'status': 'n/a'}
-    tracked, _untracked = porcelain_status(TOOLKIT_ROOT)
-    if not tracked and not to_stage:
-        return {'status': 'clean'}
-    if not has_origin(TOOLKIT_ROOT):
-        return {'status': 'no-origin'}
+def publish_repo(label, root, message, to_stage, gate=None):
+    """One repo's whole checkpoint, through git_publish.publish(): stage tracked changes + the
+    resolved untracked paths, run the gate, commit, fetch, compare with origin, push, classify.
+    A run with nothing new to stage still retries an earlier commit whose push failed. Prints one
+    status line; returns (ok, result)."""
+    print(f"=== {label} ===")
+    if not is_repo(root):
+        print(f"[ABORT] {root} has no .git - stop and ask the user whether to set one up "
+              "now; never skip this silently.")
+        return False, None
+    if not has_origin(root):
+        print(f"[ABORT] {root} has no 'origin' remote configured - stop and ask the user "
+              "whether to set one up now; never skip this silently.")
+        return False, None
 
-    _git(TOOLKIT_ROOT, ['add', '-u'])
-    for path in to_stage:
-        _git(TOOLKIT_ROOT, ['add', '--', path])
-
-    print("Running the leak-scan gate BEFORE any commit, in either repo (locked ordering)...")
-    leak_ok, leak_output = run_leak_scan(cfg)
-    print(leak_output)
-    if not leak_ok:
-        _git(TOOLKIT_ROOT, ['reset'])
-        return {'status': 'leak-blocked'}
-
-    return {'status': 'ready', 'changed_this_round': set(tracked) | set(to_stage)}
-
-
-def toolkit_commit_push(cfg, message, changed_this_round, standing_constraints_note):
-    """Phase 2 of the toolkit\\ side: the Standing-Constraints disclosure guardrail (only if
-    AGENTS.md is among this round's changes), commit, push, and the last_reviewed_sha self-heal.
-    Only called when toolkit_stage_and_leak_scan() returned status 'ready' - staging and the
-    leak-scan gate have already happened by the time this runs."""
-    print("=== toolkit\\ repo: commit/push ===")
-    if 'AGENTS.md' in changed_this_round:
-        sc_changed, sc_output = run_standing_constraints_check(cfg)
-        print(sc_output)
-        if sc_changed and not standing_constraints_note:
-            _git(TOOLKIT_ROOT, ['reset'])
-            print("[BLOCKED] AGENTS.md's Standing Constraints section changed and no "
-                  "--standing-constraints-note was given - toolkit\\ unstaged, nothing committed. "
-                  "Surface the before/after text above to the user, then re-run with "
-                  "--standing-constraints-note \"<one-line reason>\".")
-            return False
-        commit_msg = f'Checkpoint: {message}'
-        if sc_changed:
-            commit_msg += f'\n\nStanding-Constraints-changed: {standing_constraints_note}'
+    result = gp.publish(root, message=message, stage_tracked=True, include=to_stage, gate=gate,
+                        log=print)
+    status = result.status
+    if status == 'noop':
+        print(f"[SKIPPED] {label}: nothing to commit and nothing waiting to be pushed.")
+    elif status == 'committed-pushed':
+        print(f"[COMMITTED] {label}.\n[PUSHED] {label}.")
+    elif status == 'pushed':
+        print(f"[PUSHED] {label}: earlier unpushed commit(s) went out ({result.message})")
+    elif status == 'behind':
+        print(f"[BEHIND] {label}: {result.message}")
+    elif status == 'blocked':
+        print(f"[BLOCKED] {label}: {result.message}")
+    elif status == 'commit-failed':
+        print(f"[FAIL] {label} commit failed: {result.message}")
+    elif status in ('unpushed', 'diverged', 'no-branch'):
+        print(f"[BLOCKED] {label} not pushed ({result.kind or status}): {result.message}")
+        if result.committed:
+            print(f"The commit is kept locally; running checkpoint again retries the push. Until "
+                  f"it lands, project_progress.md must say 'committed locally only, blocked on: "
+                  f"{result.kind or status}' (with the SHA) rather than claiming this is pushed.")
     else:
-        commit_msg = f'Checkpoint: {message}'
+        print(f"[{status.upper()}] {label}: {result.message}")
 
-    commit = _git(TOOLKIT_ROOT, ['commit', '-m', commit_msg])
-    if commit.returncode != 0:
-        print(f"[FAIL] toolkit\\ commit failed: {(commit.stderr + commit.stdout).strip()}")
-        return False
-    print(f"[COMMITTED] toolkit\\: {commit.stdout.strip()}")
-
-    push = _git(TOOLKIT_ROOT, ['push'])
-    push_ok = push.returncode == 0
-    if not push_ok:
-        print(f"[BLOCKED] toolkit\\ push failed - {describe_push_failure(push.stderr)}")
-        print("The outer repo's checkpoint already landed (if it succeeded) - correct its "
-              "project_progress.md text to say 'committed locally only, blocked on: <reason>' "
-              "(with the SHA) rather than claiming this toolkit\\ change is built/pushed, then "
-              "amend with a second small outer-repo commit once fixed. Never leave a stale "
-              "'built' claim standing.")
-    else:
-        print("[PUSHED] toolkit\\.")
+    if status in ('committed-pushed', 'pushed') and root == TOOLKIT_ROOT:
         new_head = _git(TOOLKIT_ROOT, ['rev-parse', 'HEAD']).stdout.strip()
         ut.write_last_reviewed(new_head)
         print(f"[last_reviewed_sha] advanced to {new_head[:8]} (self-authored, trust-on-write - "
               "avoids a false 'N commit(s) available' nag about this same push next `update`).")
 
-    dirty = tracked_dirty(TOOLKIT_ROOT)
-    print("[CLEAN] toolkit\\ (tracked files)." if not dirty else
-          f"[WARNING] toolkit\\ still has uncommitted TRACKED changes:\n{dirty}")
-    return push_ok and not dirty
+    dirty = tracked_dirty(root)
+    print(f"[CLEAN] {label} (tracked files)." if not dirty else
+          f"[WARNING] {label} still has uncommitted TRACKED changes:\n{dirty}")
+    return result.ok and not dirty, result
 
 
-def do_outer(message, to_stage):
-    print("=== outer repo ===")
-    if not is_repo(OUTER_ROOT):
-        print(f"[ABORT] {OUTER_ROOT} has no .git - stop and ask the user whether to set one up "
-              "now; never skip this silently.")
-        return False
-    if not has_origin(OUTER_ROOT):
-        print(f"[ABORT] {OUTER_ROOT} has no 'origin' remote configured - stop and ask the user "
-              "whether to set one up now; never skip this silently.")
-        return False
+def toolkit_message_and_gate(cfg, message, tracked_changed, to_stage, standing_constraints_note):
+    """(commit message, gate, blocked_text). The gate is the leak scan, run on every publish of
+    toolkit\\ (staged content plus anything waiting to be pushed, against origin/main). The
+    Standing Constraints disclosure check runs here, before anything is staged, when AGENTS.md is
+    among this round's changes; an undisclosed change returns blocked_text and nothing is touched."""
+    commit_msg = f'Checkpoint: {message}'
+    if 'AGENTS.md' in set(tracked_changed) | set(to_stage):
+        sc_changed, sc_output = run_standing_constraints_check(cfg)
+        print(sc_output)
+        if sc_changed and not standing_constraints_note:
+            return commit_msg, None, ("AGENTS.md's Standing Constraints section changed and no "
+                "--standing-constraints-note was given - nothing staged or committed. Surface the "
+                "before/after text above to the user, then re-run with "
+                "--standing-constraints-note \"<one-line reason>\".")
+        if sc_changed:
+            commit_msg += f'\n\nStanding-Constraints-changed: {standing_constraints_note}'
 
-    _git(OUTER_ROOT, ['add', '-u'])
-    for path in to_stage:
-        _git(OUTER_ROOT, ['add', '--', path])
-
-    push_ok = True
-    if not has_staged_changes(OUTER_ROOT):
-        print("[SKIPPED] nothing staged - outer repo has nothing to commit this round.")
-    else:
-        commit = _git(OUTER_ROOT, ['commit', '-m', f'Checkpoint: {message}'])
-        if commit.returncode != 0:
-            print(f"[FAIL] outer commit failed: {(commit.stderr + commit.stdout).strip()}")
-            return False
-        print(f"[COMMITTED] outer repo: {commit.stdout.strip()}")
-
-        push = _git(OUTER_ROOT, ['push'])
-        push_ok = push.returncode == 0
-        if not push_ok:
-            print(f"[BLOCKED] outer push failed - {describe_push_failure(push.stderr)}")
-        else:
-            print("[PUSHED] outer repo.")
-
-    dirty = tracked_dirty(OUTER_ROOT)
-    print("[CLEAN] outer repo (tracked files)." if not dirty else
-          f"[WARNING] outer repo still has uncommitted TRACKED changes:\n{dirty}")
-    return push_ok and not dirty
+    def gate(_repo):
+        print("Running the leak-scan gate BEFORE any commit, in either repo (locked ordering)...")
+        ok, output = run_leak_scan(cfg)
+        print(output)
+        return ok, ("leak-scan gate FAILED - toolkit\\ unstaged, nothing committed. Fix the "
+                    "flagged content, then re-run checkpoint.") if not ok else ''
+    return commit_msg, gate, None
 
 
 def main():
@@ -346,33 +288,26 @@ def main():
 
     cfg = get_shared_config(TOOLKIT_ROOT)
 
-    # Leak-scan-first: toolkit\'s staging and
-    # leak-scan gate run to completion here, BEFORE either repo's commit step - the outer repo's
-    # own commit (do_outer, below) and toolkit\'s own commit (toolkit_commit_push, further below)
-    # both happen only after this resolves.
-    print("=== toolkit\\ repo: staging + leak-scan ===")
-    tk = toolkit_stage_and_leak_scan(cfg, toolkit_stage)
-    if tk['status'] == 'n/a':
-        print("[N/A] toolkit\\ doesn't exist here - nothing to do.")
-    elif tk['status'] == 'clean':
-        print("[CLEAN] toolkit\\ has nothing to commit this round.")
-    elif tk['status'] == 'no-origin':
-        print("[ABORT] toolkit\\ has no 'origin' remote configured - stop and ask the user "
-              "whether to set one up now; never skip this silently.")
-    elif tk['status'] == 'leak-blocked':
-        print("[BLOCKED] leak-scan gate FAILED - toolkit\\ unstaged, nothing committed. Fix the "
-              "flagged content, then re-run checkpoint. (The outer repo is unaffected and still "
-              "gets committed/pushed normally, below.)")
-    print()
-
-    outer_ok = do_outer(args.message, outer_stage)
-    print()
-
-    if tk['status'] == 'ready':
-        toolkit_ok = toolkit_commit_push(cfg, args.message, tk['changed_this_round'],
-                                          args.standing_constraints_note)
+    # Leak-scan-first: toolkit\\ goes first, so its leak scan (the gate inside its publish) runs
+    # before the outer repo commits anything. A blocked toolkit\\ does not stop the outer repo.
+    toolkit_ok = True
+    if TOOLKIT_ROOT.exists() and is_repo(TOOLKIT_ROOT):
+        tk_tracked, _ = porcelain_status(TOOLKIT_ROOT)
+        commit_msg, gate, blocked = toolkit_message_and_gate(
+            cfg, args.message, tk_tracked, toolkit_stage, args.standing_constraints_note)
+        if blocked:
+            print("=== toolkit\\ repo ===")
+            print(f"[BLOCKED] {blocked}")
+            toolkit_ok = False
+        else:
+            toolkit_ok, _r = publish_repo('toolkit\\ repo', TOOLKIT_ROOT, commit_msg,
+                                           toolkit_stage, gate=gate)
     else:
-        toolkit_ok = tk['status'] in ('n/a', 'clean')
+        print("[N/A] toolkit\\ doesn't exist here - nothing to do.")
+    print()
+
+    outer_ok, _r = publish_repo('outer repo', OUTER_ROOT, f'Checkpoint: {args.message}',
+                                 outer_stage)
 
     sys.exit(0 if (outer_ok and toolkit_ok) else 1)
 

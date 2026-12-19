@@ -8,7 +8,7 @@ consumers' stale paths - none of which a consumer session can meaningfully run a
 project's registry entry).
 
 Runs, in order:
-  1. update_toolkit.py --notify --consumer   (toolkit\\ dirty / incoming / outgoing state - never
+  1. update_toolkit.py --notify --consumer   (toolkit\\ dirty / incoming state - never
                                                merges; --consumer rephrases every message as
                                                informational-only, since none of --notify's hub-only
                                                fix verbs are reachable from here)
@@ -20,7 +20,10 @@ Runs, in order:
                                                slug come from the registry - skipped if unregistered)
   5. shared_resource_resume_check.py --project-root <root>
                                              (adopted shared-resource references: broken/drifted)
-  6. resume_digest.py --project-root <root>  (project_progress.md's live-state sections, capped,
+  6. check_unpushed.py --project-root <root>
+                                             (commits this project made, or sent to the hub as a ticket
+                                               or shared-resource save, that never reached their remote)
+  7. resume_digest.py --project-root <root>  (project_progress.md's live-state sections, capped,
                                                absent sections stated, plus the STATUS LIST, NEXT: line and NEXT LIST block)
 
 Starts with a `Cell:` line (`Cell: <host_id> / <repo>`; --quick, for `quick resume`, prints that
@@ -69,12 +72,13 @@ def _run(python_launcher, script_name, extra_args=None):
 
 
 def _summary_lines(outputs, project_root, slug):
-    """One line per area from the numbered step outputs (list of str, steps 1-6, '' if skipped)."""
+    """One line per area from the numbered step outputs (list of str, steps 1-7, '' if skipped)."""
     out = []
     crashed = [str(i) for i, o in enumerate(outputs, 1) if o.startswith('[CRASHED:')]
     if crashed:
         out.append("script crashes: section(s) " + ", ".join(crashed) + " - their checks did not complete")
-    upd, comp, ready, tick, shared = outputs[0], outputs[1], outputs[2], outputs[3], outputs[4]
+    upd, comp, ready, tick, shared, unpushed = (outputs[0], outputs[1], outputs[2], outputs[3],
+                                                outputs[4], outputs[5])
 
     out.append("hub toolkit: " + ("current (nothing to review)" if 'up to date' in upd
                                   else "NEEDS A LOOK - read section 1"))
@@ -111,6 +115,9 @@ def _summary_lines(outputs, project_root, slug):
 
     sflags = [l for l in shared.splitlines() if l.startswith(('[FAIL]', '[HOST-GAP]', '[DRIFT]'))]
     out.append("shared resources: " + ("clean" if not sflags else f"{len(sflags)} flagged line(s) - read section 5"))
+    stranded = [l for l in unpushed.splitlines() if l.startswith('[UNPUSHED]')]
+    out.append("unpushed commits: " + ("none" if not stranded else
+                                       f"{len(stranded)} - read section 6 for the fix command"))
     return out
 
 
@@ -153,6 +160,7 @@ def main():
         (f'ticket_scan.py --project {slug or "(unregistered)"}', 'ticket_scan.py', ticket_args),
         ('shared_resource_resume_check.py', 'shared_resource_resume_check.py',
          ['--project-root', args.project_root]),
+        ('check_unpushed.py', 'check_unpushed.py', ['--project-root', args.project_root]),
         ('resume_digest.py', 'resume_digest.py', ['--project-root', args.project_root]),
     ]
 

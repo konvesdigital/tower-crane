@@ -59,7 +59,7 @@ Every other category (`no_activity`, `still_fails`, `verified_pass`) on a filter
 next move belongs to a hub session, or the ticket's already handled — skip.
 
 When the operator asks you to act on a `yes` entry, use the `filing` skill's round-trip procedure (re-run
-the Suggested test, append a verify/re-verify line, commit via `checkpoint_git.py` from the hub
+the Suggested test, append a verify/re-verify line, commit via `git_publish.py` from the hub
 root — see the `filing` skill, never raw git directly).
 Don't flip a ticket's `Status` yourself on your own judgment — that default exists because this
 session lacks the hub's cross-project context, not because some other party owns the decision.

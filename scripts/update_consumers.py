@@ -298,6 +298,8 @@ def do_apply(cfg, scanned, global_index, spec, today, keep_spec=None):
             print(f"  [git] {c['name']}: committed and pushed in its own repo.")
         elif result == 'committed-no-remote':
             print(f"  [git] {c['name']}: committed in its own repo (no origin remote to push to).")
+        elif result == 'pushed':
+            print(f"  [git] {c['name']}: earlier unpushed commit(s) pushed from its own repo.")
         elif result == 'reconciled-pushed':
             # A real divergence was auto-resolved by
             # resetting and regenerating this host's own Tower-Crane-owned values.

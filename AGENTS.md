@@ -108,10 +108,10 @@ operator moves or modifies these files, the steps that read them break and repor
    `Cell:` line, then chains the notify-only checks below; never pulls/merges/pushes
    (`update`/`checkpoint` are separate) and never mutates. `toolkit\` missing: skip silently.
    Interpret its consolidated output per sub-check, exactly as each already reports on its own:
-   - `update_toolkit.py --notify` (dirty / incoming-vs-`last_reviewed_sha` / outgoing-vs-`origin/main`)
-     — dirty → "toolkit\ has uncommitted changes — run `checkpoint`"; incoming → "toolkit\ has N
-     commit(s) available — run `update`"; outgoing →
-     "toolkit\ has N local commit(s) not yet pushed — run `checkpoint`"; none → say nothing.
+   - `update_toolkit.py --notify` — dirty → "toolkit\ has uncommitted changes — run `checkpoint`";
+     incoming → "toolkit\ has N commit(s) available — run `update`"; none → say nothing.
+   - `check_unpushed.py --hub` — report each `[UNPUSHED]` line (repo, cause, fix command); for consumer
+     repos offer to run each fix in one pass. Silent → say nothing.
    - `check_hook_activation.py` (rung-2 activation) — note any `[UNWIRED]`/`[BROKEN]` line; say
      nothing if only `[WIRED]`/`[N/A]`.
    - `check_multi_machine.py` — any `[NUDGE]` line names

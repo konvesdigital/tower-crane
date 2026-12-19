@@ -44,7 +44,11 @@ _COMMIT_RESULT_LABELS = {
     'committed-pushed': "committed and pushed",
     'committed-no-remote': "committed (no origin remote to push to)",
     'commit-failed': "commit FAILED - see warning above",
-    'push-failed': "committed locally, push FAILED - see warning above",
+    'unpushed': "committed locally, push FAILED - see warning above (the next run retries it)",
+    'diverged': "not pushed: origin has newer commits - see warning above",
+    'pushed': "earlier unpushed commit(s) pushed",
+    'behind': "nothing to commit (origin has newer commits)",
+    'no-remote': "nothing to commit (no origin remote)",
     'reconciled-pushed': "push conflict auto-reconciled, committed and pushed",
 }
 

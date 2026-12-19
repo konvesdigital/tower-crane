@@ -1119,55 +1119,18 @@ def _commit_scoped(repo_path, candidate_paths, message, log=None):
     hard-deleted registry file, a disconnect's removed skill dir) is still committed correctly -
     git reports and stages a deletion for a path that no longer exists on disk just fine.
 
-    Returns one of: 'not-a-repo' (no .git\\ here - nothing this function can do), 'noop' (nothing
-    changed under candidate_paths), 'committed-pushed', 'committed-no-remote' (committed locally;
-    no 'origin' remote configured to push to), 'commit-failed', 'push-failed'. Never raises on a
-    git failure - reports it via the return value / `log` instead, so one repo's git trouble can't
+    Delegates to git_publish.publish() - the one commit/push implementation - so a commit whose push
+    failed earlier is found and retried by the next call even when nothing new is dirty.
+    Returns git_publish's status: 'not-a-repo', 'noop', 'committed-pushed', 'pushed' (nothing new
+    committed; an earlier unpushed commit went out), 'committed-no-remote', 'no-remote',
+    'commit-failed', 'unpushed' (push failed; commit kept local, next call retries), 'diverged',
+    'behind'. Never raises on a git failure - reports it via the return value / `log` instead, so one repo's git trouble can't
     abort a batch run touching several."""
-    repo_path = Path(repo_path)
-    if not (repo_path / '.git').is_dir():
-        return 'not-a-repo'
-
-    candidate_paths = list(candidate_paths)
-
-    def _git(git_args):
-        return subprocess.run(['git', '-C', str(repo_path)] + git_args,
-                               capture_output=True, text=True)
-
-    if not scoped_status_paths(repo_path, candidate_paths):
-        return 'noop'
-
-    # `git add --` errors out and stages NOTHING AT ALL (even paths that DO exist) the moment any
-    # single pathspec matches nothing - a real risk here since candidate_paths is a fixed set that
-    # legitimately doesn't exist in full for every repo (e.g. a pre-indirection consumer has no
-    # .claude/hooks/_hub_dispatch.py; commit_hub_changes() callers pass just one file, which may
-    # since be deleted). `git ls-files --` is lenient about a missing pathspec and still reports an
-    # already-tracked-but-now-deleted path (needed for the deletion case, and git add on that exact
-    # path correctly stages the removal); union that with what's currently on disk to get exactly
-    # what `git add` can safely be pointed at.
-    tracked = _git(['ls-files', '--'] + candidate_paths).stdout.splitlines()
-    on_disk = [p for p in candidate_paths if (repo_path / p).exists()]
-    addable = sorted(set(tracked) | set(on_disk))
-    if not addable:
-        return 'noop'
-
-    _git(['add', '--'] + addable)
-    commit = _git(['commit', '-m', message])
-    if commit.returncode != 0:
-        if log:
-            log(f"  [warn] commit failed in {repo_path}: {commit.stderr.strip() or commit.stdout.strip()}")
-        return 'commit-failed'
-
-    remotes = _git(['remote'])
-    if 'origin' not in remotes.stdout.split():
-        return 'committed-no-remote'
-
-    push = _git(['push'])
-    if push.returncode != 0:
-        if log:
-            log(f"  [warn] push failed in {repo_path}: {push.stderr.strip() or push.stdout.strip()}")
-        return 'push-failed'
-    return 'committed-pushed'
+    import git_publish
+    result = git_publish.publish(repo_path, message=message, paths=list(candidate_paths), log=log)
+    if log and result.message and result.status in ('commit-failed', 'unpushed', 'diverged'):
+        log(f"  [warn] {result.status} in {repo_path}: {result.message}")
+    return result.status
 
 
 def _consumer_owned_prefix_match(f):
@@ -1238,9 +1201,9 @@ def _reconcile_diverged_push(consumer_path, message, log, config, imports, share
     regenerable (not hand-authored), so a divergence confined to it never needs a real text merge.
 
     Only attempted when `config`/`shared_root` are given (a caller that omits them gets a plain
-    push-failed report instead). Never raises; never touches the working tree unless BOTH safety
+    'unpushed'/'diverged' report instead). Never raises; never touches the working tree unless BOTH safety
     conditions below hold. Returns
-    'reconciled-pushed' on success, or None (caller falls through to reporting 'push-failed' as
+    'reconciled-pushed' on success, or None (caller falls through to reporting 'unpushed'/'diverged' as
     before) otherwise."""
     if shared_root is None:
         return None
@@ -1275,6 +1238,18 @@ def _reconcile_diverged_push(consumer_path, message, log, config, imports, share
                 f"present in this repo - resolve the push conflict by hand.")
         return None
 
+    # Every commit that exists only here is about to be discarded by the reset below. A run now
+    # also publishes commits that were stranded by an earlier failed push, so those may include
+    # work that is not regenerable: refuse unless the local-only side is confined to the same paths.
+    local_changed = [f for f in _git(['diff', '--name-only', f'{merge_base}..HEAD'])
+                      .stdout.splitlines() if f.strip()]
+    local_outside = [f for f in local_changed if not _consumer_owned_prefix_match(f)]
+    if local_outside:
+        if log:
+            log(f"  [warn] not auto-reconciling {consumer_path}: unpushed local commit(s) touch "
+                f"{', '.join(local_outside)}, outside Tower-Crane-owned paths - needs a human merge.")
+        return None
+
     origin_changed = [f for f in _git(['diff', '--name-only', f'{merge_base}..origin/{branch}'])
                        .stdout.splitlines() if f.strip()]
     outside = [f for f in origin_changed if not _consumer_owned_prefix_match(f)]
@@ -1305,7 +1280,7 @@ def _reconcile_diverged_push(consumer_path, message, log, config, imports, share
     fix_hub_dispatch_wrapper(consumer_path, shared_root, dry_run=False, log=log)
 
     result = _commit_scoped(consumer_path, CONSUMER_OWNED_PATHS, message, log=log)
-    if result in ('committed-pushed', 'noop'):
+    if result in ('committed-pushed', 'pushed', 'noop'):
         # 'noop' here means regeneration reproduced exactly what origin already had - already
         # reconciled, nothing further to push.
         return 'reconciled-pushed'
@@ -1327,12 +1302,12 @@ def commit_consumer_changes(consumer_path, message, log=None, config=None, impor
     `imports` is the consumer's own list of imported piece names (registry `imported:` entries).
 
     Returns one of: 'not-a-repo', 'noop', 'committed-pushed', 'committed-no-remote',
-    'commit-failed', 'push-failed', or 'reconciled-pushed' (a push conflict was auto-resolved by
+    'commit-failed', 'unpushed', 'diverged', 'pushed', 'behind', 'no-remote', or 'reconciled-pushed' (a push conflict was auto-resolved by
     resetting and regenerating this host's own Tower-Crane-owned values - never a text merge).
     Never raises on a git failure - reports it via the return value / `log` instead.
     """
     result = _commit_scoped(consumer_path, CONSUMER_OWNED_PATHS, message, log=log)
-    if result == 'push-failed' and config is not None:
+    if result in ('unpushed', 'diverged') and config is not None:
         reconciled = _reconcile_diverged_push(consumer_path, message, log, config, imports or [],
                                                shared_root)
         if reconciled:

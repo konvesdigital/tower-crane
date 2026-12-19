@@ -27,6 +27,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import git_publish as gp
+
 
 def _git(root, args):
     return subprocess.run(['git', '-C', str(root)] + args, capture_output=True, encoding='utf-8')
@@ -35,9 +38,6 @@ def _git(root, args):
 def is_repo(root):
     return (Path(root) / '.git').exists()
 
-
-def has_origin(root):
-    return 'origin' in _git(root, ['remote']).stdout.split()
 
 
 def tracked_dirty(root):
@@ -86,19 +86,6 @@ def resolve_untracked(untracked, include, include_all, skip_untracked):
     return to_stage, unresolved
 
 
-def describe_push_failure(stderr_text):
-    low = stderr_text.lower()
-    if 'non-fast-forward' in low or 'fetch first' in low or '[rejected]' in low:
-        return ("remote has commit(s) this clone doesn't have (non-fast-forward rejection) - pull, "
-                "then re-run checkpoint to retry the push.")
-    if ('could not read from remote' in low or 'permission denied' in low
-            or 'authentication failed' in low or 'could not resolve host' in low):
-        return "no remote access (auth/network/permissions) - check credentials and `git remote -v`."
-    if not stderr_text.strip():
-        return "push failed with no stderr output - inspect manually (`git -C <repo> push`)."
-    return f"push failed: {stderr_text.strip()}"
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="checkpoint's git mechanics for a connected project's own repo: "
@@ -138,41 +125,33 @@ def main():
             print(f"    {p}")
         sys.exit(2)
 
-    _git(root, ['add', '-u'])
-    for path in to_stage:
-        _git(root, ['add', '--', path])
-
-    if not tracked and not to_stage:
-        print("[CLEAN] nothing to commit this round.")
-        sys.exit(0)
-
-    commit = _git(root, ['commit', '-m', f'Checkpoint: {args.message}'])
-    if commit.returncode != 0:
-        print(f"[FAIL] commit failed: {(commit.stderr + commit.stdout).strip()}")
-        sys.exit(1)
-    print(f"[COMMITTED] {commit.stdout.strip()}")
-
-    if not has_origin(root):
+    result = gp.publish(root, message=f'Checkpoint: {args.message}', stage_tracked=True,
+                        include=to_stage, log=print)
+    status = result.status
+    if status == 'noop':
+        print("[CLEAN] nothing to commit and nothing waiting to be pushed.")
+    elif status == 'committed-pushed':
+        print("[COMMITTED]\n[PUSHED].")
+    elif status == 'pushed':
+        print(f"[PUSHED] earlier unpushed commit(s) went out ({result.message})")
+    elif status == 'committed-no-remote':
         print("[COMMITTED-NO-REMOTE] no 'origin' remote configured - committed locally, push "
               "skipped. A local-only project is a normal, everyday state, not an error.")
-        dirty = tracked_dirty(root)
-        print("[CLEAN] working tree (tracked files)." if not dirty else
-              f"[WARNING] still uncommitted TRACKED changes:\n{dirty}")
-        sys.exit(0 if not dirty else 1)
-
-    push = _git(root, ['push'])
-    if push.returncode != 0:
-        print(f"[BLOCKED] push failed - {describe_push_failure(push.stderr)}")
-        dirty = tracked_dirty(root)
-        print("[CLEAN] working tree (tracked files)." if not dirty else
-              f"[WARNING] still uncommitted TRACKED changes:\n{dirty}")
-        sys.exit(1)
-    print("[PUSHED].")
+    elif status == 'no-remote':
+        print("[CLEAN] nothing to commit; no 'origin' remote configured (a normal state).")
+    elif status == 'behind':
+        print(f"[BEHIND] {result.message}")
+    elif status == 'commit-failed':
+        print(f"[FAIL] commit failed: {result.message}")
+    else:
+        print(f"[BLOCKED] not pushed ({result.kind or status}): {result.message}")
+        if result.committed:
+            print("The commit is kept locally; running checkpoint again retries the push.")
 
     dirty = tracked_dirty(root)
     print("[CLEAN] working tree (tracked files)." if not dirty else
           f"[WARNING] still uncommitted TRACKED changes:\n{dirty}")
-    sys.exit(0 if not dirty else 1)
+    sys.exit(0 if (result.ok and not dirty) else 1)
 
 
 if __name__ == '__main__':

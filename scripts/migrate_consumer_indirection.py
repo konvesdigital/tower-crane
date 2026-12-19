@@ -38,6 +38,7 @@ COMMIT_LABELS = {
     'committed-pushed': "  [git] committed and pushed in this consumer's own repo.",
     'committed-no-remote': "  [git] committed in this consumer's own repo (no origin remote to push to).",
     'reconciled-pushed': "  [git] push conflict auto-reconciled (reset + regenerated), committed and pushed.",
+    'pushed': "  [git] earlier unpushed commit(s) pushed in this consumer's own repo.",
 }
 
 

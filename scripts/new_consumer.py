@@ -147,7 +147,11 @@ _COMMIT_RESULT_LABELS = {
     'committed-pushed': "committed and pushed",
     'committed-no-remote': "committed (no origin remote to push to)",
     'commit-failed': "commit FAILED - see warning above",
-    'push-failed': "committed locally, push FAILED - see warning above",
+    'unpushed': "committed locally, push FAILED - see warning above (the next run retries it)",
+    'diverged': "not pushed: origin has newer commits - see warning above",
+    'pushed': "earlier unpushed commit(s) pushed",
+    'behind': "nothing to commit (origin has newer commits)",
+    'no-remote': "nothing to commit (no origin remote)",
     'reconciled-pushed': "push conflict auto-reconciled, committed and pushed",
 }
 
@@ -814,7 +818,9 @@ Notes: scaffolded by `scripts/new_consumer.py` on {scaffold_date}. Registry form
                 'committed-pushed': "  [git] committed and pushed in this consumer's own repo.",
                 'committed-no-remote': "  [git] committed in this consumer's own repo (no origin remote to push to).",
                 'commit-failed': None,  # commit_consumer_changes() already logged the warn line itself
-                'push-failed': None,
+                'unpushed': None,  # the warn line was already logged; the next run retries
+                'diverged': None,
+                'pushed': "  [git] earlier unpushed commit(s) pushed in this consumer's own repo.",
                 'reconciled-pushed': "  [git] push conflict auto-reconciled (reset + regenerated), committed and pushed.",
             }
             label = commit_labels.get(result)

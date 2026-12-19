@@ -527,6 +527,24 @@ def invoke_catalog_row_tests():
     case('a lost leading pipe is flagged', "B | insight | `b.md` | | | text | 2026-01-01 | |\n", [6])
 
 
+def invoke_git_publish_tests(config):
+    """Pass A: tests/git_publish/test_git_publish.py - the one commit/push script, run against
+    temporary repos with a local bare remote (nothing touches a real remote)."""
+    print()
+    print("--- Pass A: git_publish (commit, push, retry, classify) ---")
+    test = TESTS_DIR / 'git_publish' / 'test_git_publish.py'
+    if not test.exists():
+        report('WARN', "tests/git_publish/test_git_publish.py missing - skipping.")
+        return
+    proc = subprocess.run([config['python_launcher'], str(test)], capture_output=True,
+                          encoding='utf-8', errors='replace')
+    fails = [l for l in proc.stdout.splitlines() if l.startswith('FAIL')]
+    if proc.returncode == 0 and not fails:
+        report('PASS', "git_publish tests all pass")
+    else:
+        report('FAIL', "git_publish tests failed: " + '; '.join(fails or [proc.stderr.strip()[-200:]]))
+
+
 def invoke_rescaffold_test(config, this_host):
     """Pass A: re-running new_consumer.py on an already-connected, pointer-form project must leave
     its settings.json (no repointed or duplicated hooks), CLAUDE.md and skill stubs byte-identical.
@@ -1296,6 +1314,7 @@ def main():
         invoke_duplicate_hook_tests()
         invoke_crlf_comparison_tests()
         invoke_catalog_row_tests()
+        invoke_git_publish_tests(config)
         invoke_launcher_tests(config)
         invoke_outer_scaffold_test(config)
         invoke_literal_python_lint()

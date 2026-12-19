@@ -60,9 +60,9 @@ nothing schedules --check automatically.
   --notify    The "check for update" proactive notice: plain fetch + comparison against
               last_reviewed_sha, no golden suite, no pending-file write, never mutates state.
               Prints one line per direction. Safe on any cadence (resume, cron) - never triggers
-              the full review gate; that stays --check, user-initiated only. Also checks the
-              outgoing direction: local HEAD ahead of origin/main means an earlier checkpoint's
-              push was rejected or never completed. Also checks for an uncommitted working tree.
+              the full review gate; that stays --check, user-initiated only. Also checks for an
+              uncommitted working tree. (Commits made but never pushed are reported by
+              check_unpushed.py, not here.)
   --consumer  Modifier, only meaningful with --notify: every --notify message above names a
               hub-only fix verb (`checkpoint`, `update`) describing the hub's own toolkit\\ clone
               state relative to its public upstream - correct and actionable when read in a hub
@@ -552,23 +552,6 @@ def cmd_notify(cfg, consumer=False):
         return
 
     target = origin_main_sha()
-
-    # Outgoing check: local HEAD ahead of origin/main means
-    # an earlier checkpoint's push was rejected or never ran - independent of the incoming
-    # last_reviewed_sha comparison below, and checked even before a baseline exists.
-    head = _git(['rev-parse', 'HEAD']).stdout.strip()
-    if head != target:
-        ahead = _git(['rev-list', f'{target}..{head}', '--count']).stdout.strip()
-        if ahead != '0':
-            if consumer:
-                print(f"[update check] the hub's toolkit\\ has {ahead} local commit(s) not yet "
-                      "pushed to its origin - informational only; not this project's own update "
-                      "state (that's this project's own `update` skill, which reports separately). "
-                      "The hub owner resolves it from a session opened directly in the hub.")
-            else:
-                print(f"[update check] toolkit\\ has {ahead} local commit(s) not yet pushed to "
-                      "origin - run `checkpoint` to retry the push, or `update` first if origin "
-                      "has moved ahead too.")
 
     base = read_last_reviewed()
     if base is None or not _sha_exists(base):

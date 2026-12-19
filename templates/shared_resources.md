@@ -252,21 +252,27 @@ finishes with a scoped commit+push against the **hub's own outer repo**
 this session, right after the write:
 
 ```
-git -C <hub root> add shared_resources
-git -C <hub root> commit -m "shared_resources: <entry name>"
-git -C <hub root> push
+<python_launcher> "<hub root>/toolkit/scripts/git_publish.py" --repo "<hub root>" --path shared_resources --message "shared_resources: <entry name>"
 ```
 
-Never `git add -A` here — that could sweep in an unrelated in-flight hub-root edit (a
-`project_progress.md` draft mid-edit, say) that nobody has reviewed yet; scope the add to exactly
-`shared_resources\`. No leak-scan gate applies (that guards pushes to `toolkit\`'s *public* remote;
-the hub's own outer repo is private) and no `change_requests\` ticket is needed — this is the same
-self-approving write "Saving" already established, just made durable and visible instead of sitting
-uncommitted until some unrelated hub-level `checkpoint` happens to run. A second machine's own
-`resume` (its ordinary `git pull` on the outer repo) picks it up the normal way — nothing new
-needed on the receiving side. If the push fails (no remote, auth problem, non-fast-forward), say so
-plainly rather than silently leaving the write local-only — the write itself already succeeded on
-disk either way, only its propagation to other machines is at risk.
+The script adds exactly `shared_resources\` and nothing else (never `git add -A`, which could sweep
+in an unrelated in-flight hub-root edit, a `project_progress.md` draft mid-edit, say), commits,
+fetches, pushes, and prints one status line. No leak-scan gate applies (that guards pushes to
+`toolkit\`'s *public* remote; the hub's own outer repo is private) and no `change_requests\`
+ticket is needed — this is the same self-approving write "Saving" already established, just made
+durable and visible instead of sitting uncommitted until some unrelated hub-level `checkpoint`
+happens to run. A second machine's own `resume` (its ordinary `git pull` on the outer repo) picks it
+up the normal way — nothing new needed on the receiving side.
+
+Read the status line and say what it means, never silently leaving the write local-only (the write
+itself already succeeded on disk either way; only its propagation to other machines is at risk):
+- `[COMMITTED-PUSHED]` or `[PUSHED]`: done.
+- `[UNPUSHED]` (network, sign-in, no write access, rejected): the commit is kept locally. Report the
+  printed reason. Re-running the same command later retries the push, whether or not anything new was
+  written.
+- `[DIVERGED]` or `[BEHIND]`: another machine pushed first. Run `git -C <hub root> pull`, then re-run
+  the command.
+- `[COMMITTED-NO-REMOTE]`: the hub has no `origin`; say so.
 
 ### Per-host availability for pointer entries
 

@@ -7,7 +7,7 @@ that line and then the same project_progress.md digest progress_sections.py prin
 of the checks below.
 
 Runs, in order:
-  1. update_toolkit.py --notify           (toolkit\\ dirty / incoming / outgoing state)
+  1. update_toolkit.py --notify           (toolkit\\ dirty / incoming state)
   2. check_hook_activation.py             (--project-root <outer repo root>)
   3. check_multi_machine.py               (no args)
   4. check_stale_paths.py                 (no args)
@@ -16,13 +16,14 @@ Runs, in order:
   7. self_hooks.py --check-defaults       (default hub self-use tools off on this machine)
   8. ticket_scan.py                       (read-only categorization of change_requests\\ tickets)
   9. check_hub_identity_import.py         (outer CLAUDE.md imports templates\\identity.md)
+ 10. check_unpushed.py --hub              (commits never pushed: hub outer repo, toolkit\\, every consumer on this host)
 
-All nine are side-effect-free and always exit 0. This script does no pass/fail interpretation of
+All ten are side-effect-free and always exit 0. This script does no pass/fail interpretation of
 its own - it runs each in turn and prints its output verbatim under a numbered header, silent
-sub-sections included. Reporting tags per step: dirty/incoming/outgoing lines (step 1),
+sub-sections included. Reporting tags per step: dirty/incoming lines (step 1),
 [UNWIRED]/[BROKEN] (step 2), [NUDGE] (step 3), [STALE-PATH] (step 4), [FAIL]/[MISMATCH] (step 5),
 [TODO]/[NOTE]/[UNKNOWN]/[HUB-MISMATCH] (step 6),
-[SELF-USE-OFF] (step 7), [NO-IDENTITY-IMPORT] (step 9). Before step 1 it also prints [LAUNCHER-STALE]
+[SELF-USE-OFF] (step 7), [NO-IDENTITY-IMPORT] (step 9), [UNPUSHED] (step 10). Before step 1 it also prints [LAUNCHER-STALE]
 when config.local.json's python_launcher no longer runs (bare name, missing file, Store stub, too old).
 
 Usage: <python_launcher> scripts\\resume_check.py [--project-root <path>] [--quick]
@@ -94,6 +95,7 @@ def main():
         ('self_hooks.py --check-defaults', 'self_hooks.py', ['--check-defaults']),
         ('ticket_scan.py', 'ticket_scan.py', []),
         ('check_hub_identity_import.py', 'check_hub_identity_import.py', []),
+        ('check_unpushed.py --hub', 'check_unpushed.py', ['--hub']),
     ]
 
     print("=== resume_check.py - consolidated resume checks ===")

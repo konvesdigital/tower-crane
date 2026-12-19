@@ -82,7 +82,7 @@ reached) read whatever is present.
 3. Call C: `<python_launcher> "<shared_root>/scripts/consumer_resume_check.py" --project-root "<this project's
    absolute root, forward slashes>"` (`<shared_root>` is the hub's `toolkit\` folder). It is
    read-only, runs after the pull on purpose, and prints: a `Cell:` line (`Cell: <host_id> / <repo>`,
-   the machine and this project's repo — never infer either any other way), six numbered
+   the machine and this project's repo — never infer either any other way), seven numbered
    sections, and a final `RESUME SUMMARY` block. Read all of it. The sections:
    1. `update_toolkit.py --notify --consumer` — whether the hub's own toolkit source has fallen
       behind its public upstream (never merges). If it reports that, mention it but do **not**
@@ -99,7 +99,13 @@ reached) read whatever is present.
       project's attention` list is the one to act on, per `filing_resume_check.md`.
    5. `shared_resource_resume_check.py` — adopted shared-resource references (broken/drifted);
       interpret per `shared_resources_resume_check.md`.
-   6. `resume_digest.py` — `project_progress.md`'s live-state sections (Current Status, Current
+   6. `check_unpushed.py --project-root` — commits that never reached their remote: this project's
+      own, or a ticket / shared-resource save this project sent to the hub. Silent ("no unpushed
+      commits found") unless there is an `[UNPUSHED]` line; if there is, report it. When it prints a
+      fix command, offer to run it from this session (no hub session needed). When it prints none
+      (the hub has other unsent commits ahead of the user's), relay its plain-language text and do
+      not try to push: nothing is lost, and the next `checkpoint` in the hub sends everything.
+   7. `resume_digest.py` — `project_progress.md`'s live-state sections (Current Status, Current
       Focus, Next Up, Decisions, Phases, newest Work Log entry), stating which sections are absent,
       then a `STATUS:` line, a `NEXT:` line, and (when Current Status / Next Up has 2+ open items)
       a `STATUS LIST` / `NEXT LIST` block. A line ending in `…[truncated, full item at … line N]` or `…(line N)` is partial on
@@ -111,14 +117,14 @@ reached) read whatever is present.
    - `<the Cell line from step 3, copied as printed> | git: <already up to date | pulled | failed: <reason>> | checks: <clean | N area(s) flagged>`
    - `Needs you: nothing` — or, if any `RESUME SUMMARY` line is not clean, a `;`-separated list with
      one entry per flagged line: the area, then what it needs in a few words (a ticket by file
-     name plus its `last log line` text; a `[TODO]` line; a hub-behind-upstream notice; guidance
+     name plus its `last log line` text; a `[TODO]` line; a hub-behind-upstream notice; an `[UNPUSHED]` line with its fix command; guidance
      file present; a step that didn't run).
-   - `Status:` followed by the `STATUS LIST` block from section 6, copied as printed; with no such
-     block, `Status: <the STATUS: line from section 6, copied as printed>`.
-   - `Next:` followed by the `NEXT LIST` block from section 6, copied as printed; with no such
-     block, `Next: <the NEXT: line from section 6, copied as printed>`.
+   - `Status:` followed by the `STATUS LIST` block from section 7, copied as printed; with no such
+     block, `Status: <the STATUS: line from section 7, copied as printed>`.
+   - `Next:` followed by the `NEXT LIST` block from section 7, copied as printed; with no such
+     block, `Next: <the NEXT: line from section 7, copied as printed>`.
    Resume reports and stops: do not begin the `Next` item, do not open `project_progress.md`
-   (section 6 is the read of it; a `[truncated: …]` marker names the exact `Read` offset/limit to
+   (section 7 is the read of it; a `[truncated: …]` marker names the exact `Read` offset/limit to
    use only if the operator asks for that section), do not run any ticket's Suggested test, and do
    not replay history.
 

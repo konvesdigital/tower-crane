@@ -69,9 +69,12 @@ actually invoked.
      unstaged/uncommitted. Surface the printed before/after text to the user as an explicit notice
      — never skip silently — then re-run with `--standing-constraints-note "<one-line reason>"`
      (lands as a `Standing-Constraints-changed:` commit trailer).
-   - **A push failure** (either repo): the script names the specific condition (non-fast-forward —
-     run `update`, then re-run `checkpoint`; no remote/auth — check credentials/`git remote -v`)
-     instead of a bare refusal. On a `toolkit\` push failure specifically: correct step 1's
+   - **A push failure** (either repo): the script prints `[BLOCKED] ... not pushed (<kind>)` with the
+     cause — `no-write-access` (use `propose upstream`), `credentials`/`sign-in` (sign in to git),
+     `rejected`, `server`, or `network` (possibly transient) — and keeps the commit local. A later
+     `checkpoint` retries that push even when it has nothing new to stage. A `diverged` result means
+     the remote has commits this clone lacks: run `update` (toolkit\) or `git pull` (outer), then
+     re-run. On a `toolkit\` push failure specifically: correct step 1's
      already-written `project_progress.md` text to say "committed locally only, blocked on:
      `<reason>`" (with the SHA), never leave a stray "built"/"pushed" claim standing — amend with a
      second small outer-repo commit once fixed.
@@ -193,7 +196,8 @@ authoring-assistant behavior described below.
       this clone's `origin` untouched).
    b. `gh api user -q .login` for the username, then
       `git remote add fork https://github.com/<username>/tower-crane.git`.
-2. Branch off `main`: `git checkout -b <descriptive-branch-name>`.
+2. Pick a descriptive branch name (step 3's script creates the branch). Work from a `toolkit\` clone
+   that is on `main` with the fix as its only uncommitted change.
 2a. **If this change touches `AGENTS.md`** — run before committing (skipping risks rework at
    Checkpoint 2, `scripts/check_agents_pr_gate.py`):
    a. **Silently auto-fix the frontmatter** (`scope`/`capabilities`/`human_review_required`) to
@@ -206,8 +210,12 @@ authoring-assistant behavior described below.
       read of the diff. Render both into the PR body under `### Contributor statement` and
       `### Independent read` (never blended) — Phase 3's mechanical gate greps for these two exact
       headings on any PR touching `AGENTS.md`.
-3. Commit with a plain-language message describing what changed and why.
-4. Push to the fork: `git push fork <branch-name>`.
+3. Commit and push to the fork in one call:
+   `<python_launcher> toolkit/scripts/git_publish.py --repo . --remote fork --new-branch <branch-name> --tracked [--path <new file> ...] --message "<plain-language message: what changed and why>"`.
+   The script creates the branch, stages the tracked changes (plus any `--path` new files), commits,
+   and pushes to `fork`. `[COMMITTED-PUSHED]` means it landed. `[UNPUSHED]` keeps the commit local:
+   report the printed reason, and re-running the same command (without `--new-branch`) retries it.
+4. Confirm the branch is on the fork (the `[COMMITTED-PUSHED]` line is that confirmation).
 5. Draft a PR title/body in the user's own words — or, when 2a applied, the Contributor
    statement/Independent read structure (both shown, neither alone). Get explicit approval before
    opening anything.
