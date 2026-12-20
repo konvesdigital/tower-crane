@@ -13,7 +13,8 @@ Decisions / Work Log) stays a separate step, not handled by this script.
 Untracked-file safety: `git add -u` (stage modifications/deletions to files git already tracks)
 is always safe and runs automatically. A genuinely untracked file in either repo is surfaced and
 must be explicitly resolved (staged via --include/--include-all, or explicitly left alone via
---skip-untracked) before anything is committed.
+--skip-untracked) before anything is committed. A skipped file that shared_resources\\CATALOG.md
+names also stops the run, so a catalog row is never pushed without its entry file.
 
 Leak-scan-first ordering: toolkit\\ is published first, through git_publish.publish(). Its pending
 changes (tracked + whichever untracked files get resolved into this round) are staged, then scanned
@@ -50,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import get_shared_config
 import update_toolkit as ut
 import git_publish as gp
+from check_shared_resource_hosts import parse_catalog
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
 OUTER_ROOT = TOOLKIT_ROOT.parent
@@ -135,6 +137,17 @@ def resolve_untracked(untracked, include, include_all, skip_untracked):
         else:
             unresolved.append(path)
     return to_stage, unresolved
+
+
+def entries_left_behind(untracked, to_stage):
+    """Untracked shared_resources\\ entry files that this round would leave out while CATALOG.md,
+    which names them, goes out: the pushed row would point at a file no other machine has."""
+    skipped = set(untracked) - set(to_stage)
+    catalog = OUTER_ROOT / 'shared_resources' / 'CATALOG.md'
+    if 'shared_resources/CATALOG.md' in skipped or not catalog.exists():
+        return []
+    rows = parse_catalog(catalog.read_text(encoding='utf-8'))
+    return sorted(skipped & {f"shared_resources/{row['file']}" for row in rows})
 
 
 def run_leak_scan(cfg):
@@ -286,7 +299,16 @@ def main():
                       f"exactly, forward slashes, relative to the repo root).")
         sys.exit(2)
 
-    cfg = get_shared_config(TOOLKIT_ROOT)
+    left_behind = entries_left_behind(outer_untracked, outer_stage)
+    if left_behind:
+        print("[CATALOG-ENTRY-SKIPPED] shared_resources\\CATALOG.md names untracked file(s) this "
+              "run would leave out - nothing has been touched. Re-run with each one added to "
+              "--include:")
+        for p in left_behind:
+            print(f"    {p}")
+        sys.exit(2)
+
+    cfg =get_shared_config(TOOLKIT_ROOT)
 
     # Leak-scan-first: toolkit\\ goes first, so its leak scan (the gate inside its publish) runs
     # before the outer repo commits anything. A blocked toolkit\\ does not stop the outer repo.
