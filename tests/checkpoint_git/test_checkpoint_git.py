@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for scripts/checkpoint_git.py's catalog-entry guard. Runs a copy of the scripts inside a
+"""Tests for scripts/checkpoint_git.py's catalog-entry guard and
+both checkpoint scripts' handling of new folders. Runs a copy of the scripts inside a
 temporary hub with a local bare remote; nothing touches a real remote.
 Run: <python_launcher> tests/checkpoint_git/test_checkpoint_git.py  (exit 0 = all pass)."""
 
@@ -60,7 +61,36 @@ def run(hub, *args):
     return r.returncode, r.stdout + r.stderr
 
 
+def test_new_folder(script, extra):
+    """Files in a new folder are listed one by one; --include takes a file or the folder."""
+    with tempfile.TemporaryDirectory() as tmp:
+        bare, hub = make_hub(tmp)
+        (hub / 'new' / 'sub').mkdir(parents=True)
+        for name in ('new/notes.md', 'new/scratch.txt', 'new/sub/deep.md'):
+            (hub / name).write_text('x')
+        args = [str(hub / 'toolkit' / 'scripts' / script), '--message', 'm'] + extra(hub)
+
+        def go(*more):
+            r = subprocess.run([sys.executable] + args + list(more), capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+
+        def pushed():
+            return git(bare, 'ls-tree', '-r', '--name-only', 'main').split()
+
+        code, out = go()
+        check(f'{script}: each new file listed', code == 2 and 'new/notes.md' in out
+              and 'new/sub/deep.md' in out, out)
+        code, out = go('--include', 'new\\notes.md', '--skip-untracked')
+        check(f'{script}: one file in a new folder', code == 0 and 'new/notes.md' in pushed()
+              and 'new/scratch.txt' not in pushed(), out)
+        code, out = go('--include', 'new/')
+        check(f'{script}: folder takes the rest', code == 0 and 'new/scratch.txt' in pushed()
+              and 'new/sub/deep.md' in pushed(), out)
+
+
 def main():
+    test_new_folder('checkpoint_git.py', lambda hub: [])
+    test_new_folder('checkpoint_consumer.py', lambda hub: ['--project-root', str(hub)])
     with tempfile.TemporaryDirectory() as tmp:
         bare, hub = make_hub(tmp)
         (hub / 'shared_resources' / 'CATALOG.md').write_text(HEADER + row('new'))

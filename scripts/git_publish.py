@@ -202,6 +202,35 @@ def _push(repo, branch, remote='origin'):
                 {'GIT_TRACE_CURL': '1', 'GIT_TRACE_CURL_NO_DATA': '1'})
 
 
+def normalize_include(entry):
+    """Git's own untracked listing is always forward-slash and repo-relative, so an --include
+    entry written with backslashes or a leading './' is rewritten to that form before matching."""
+    entry = entry.replace('\\', '/')
+    while entry.startswith('./'):
+        entry = entry[2:]
+    return entry
+
+
+def include_matches(path, entry):
+    """True if `entry` names this untracked file itself or a folder that holds it."""
+    return path == entry or (bool(entry) and path.startswith(entry.rstrip('/') + '/'))
+
+
+def resolve_untracked(untracked, include, include_all, skip_untracked):
+    """Splits `untracked` into (to_stage, unresolved) given a checkpoint's flags. Nothing here
+    guesses - a path only becomes to_stage if it, or a folder holding it, was explicitly named or
+    --include-all was passed; with --skip-untracked the rest are left alone, and otherwise they are
+    unresolved and block the run."""
+    include = [normalize_include(e) for e in include]
+    to_stage, unresolved = [], []
+    for path in untracked:
+        if include_all or any(include_matches(path, e) for e in include):
+            to_stage.append(path)
+        elif not skip_untracked:
+            unresolved.append(path)
+    return to_stage, unresolved
+
+
 # ---------------------------------------------------------------------------------------------
 # The one function
 # ---------------------------------------------------------------------------------------------

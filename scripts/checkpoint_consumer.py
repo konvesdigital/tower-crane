@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_publish as gp
+from git_publish import resolve_untracked
 
 
 def _git(root, args):
@@ -55,7 +56,7 @@ def porcelain_status(root):
     as part of the path, breaking any later `git add --` on it. A rename emits two consecutive
     NUL-terminated fields (new path, then old path); only the new path is kept, matching the LF
     form's old ' -> '-split behavior."""
-    proc = _git(root, ['status', '--porcelain', '-z'])
+    proc = _git(root, ['status', '--porcelain', '-z', '--untracked-files=all'])
     fields = proc.stdout.split('\0')
     tracked, untracked = [], []
     i = 0
@@ -71,21 +72,6 @@ def porcelain_status(root):
     return tracked, untracked
 
 
-def resolve_untracked(untracked, include, include_all, skip_untracked):
-    """Splits `untracked` into (to_stage, unresolved) given this invocation's flags. Nothing here
-    guesses - a path only becomes to_stage if it was explicitly named or --include-all/
-    --skip-untracked was passed; everything else is unresolved and blocks the run."""
-    to_stage, unresolved = [], []
-    for path in untracked:
-        if include_all or path in include:
-            to_stage.append(path)
-        elif skip_untracked:
-            pass  # explicitly, consciously left alone this round
-        else:
-            unresolved.append(path)
-    return to_stage, unresolved
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="checkpoint's git mechanics for a connected project's own repo: "
@@ -94,7 +80,7 @@ def main():
     parser.add_argument('--project-root', required=True, help="This project's absolute root.")
     parser.add_argument('--message', required=True, help="One-line checkpoint summary.")
     parser.add_argument('--include', nargs='*', default=[],
-                         help="Untracked paths (exact, as printed in an [UNTRACKED] report) to "
+                         help="Untracked files (as printed in an [UNTRACKED] report) or folders to "
                               "stage and commit this round.")
     parser.add_argument('--include-all', action='store_true',
                          help="Stage every currently-untracked file.")

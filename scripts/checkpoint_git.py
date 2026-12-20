@@ -51,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import get_shared_config
 import update_toolkit as ut
 import git_publish as gp
+from git_publish import include_matches, normalize_include, resolve_untracked
 from check_shared_resource_hosts import parse_catalog
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
@@ -99,7 +100,7 @@ def porcelain_status(root):
     quote characters as part of the path, breaking any later `git add --` on it. A rename emits two
     consecutive NUL-terminated fields (new path, then old path); only the new path is kept,
     matching the LF form's old ' -> '-split behavior."""
-    proc = _git(root, ['status', '--porcelain', '-z'])
+    proc = _git(root, ['status', '--porcelain', '-z', '--untracked-files=all'])
     fields = proc.stdout.split('\0')
     tracked, untracked = [], []
     i = 0
@@ -113,30 +114,6 @@ def porcelain_status(root):
             i += 1  # skip the old-path field a rename/copy carries alongside the new path
         (untracked if code == '??' else tracked).append(path)
     return tracked, untracked
-
-
-def normalize_include(entry):
-    """Git's own untracked listing is always forward-slash and repo-relative, so an --include
-    entry written with backslashes or a leading './' is rewritten to that form before matching."""
-    entry = entry.replace('\\', '/')
-    while entry.startswith('./'):
-        entry = entry[2:]
-    return entry
-
-
-def resolve_untracked(untracked, include, include_all, skip_untracked):
-    """Splits `untracked` into (to_stage, unresolved) given this invocation's flags. Nothing here
-    guesses - a path only becomes to_stage if it was explicitly named or --include-all/
-    --skip-untracked was passed; everything else is unresolved and blocks the run."""
-    to_stage, unresolved = [], []
-    for path in untracked:
-        if include_all or path in include:
-            to_stage.append(path)
-        elif skip_untracked:
-            pass  # explicitly, consciously left alone this round
-        else:
-            unresolved.append(path)
-    return to_stage, unresolved
 
 
 def entries_left_behind(untracked, to_stage):
@@ -254,7 +231,7 @@ def main():
     )
     parser.add_argument('--message', required=True, help="One-line checkpoint summary.")
     parser.add_argument('--include', nargs='*', default=[],
-                         help="Untracked paths (exact, as printed in an [UNTRACKED] report) to "
+                         help="Untracked files (as printed in an [UNTRACKED] report) or folders to "
                               "stage and commit this round.")
     parser.add_argument('--include-all', action='store_true',
                          help="Stage every currently-untracked file in both repos.")
@@ -294,7 +271,7 @@ def main():
                 print(f"    {p}")
         listed = set(outer_untracked) | set(toolkit_untracked)
         for p in args.include:
-            if p not in listed:
+            if not any(include_matches(f, p) for f in listed):
                 print(f"[INCLUDE-NO-MATCH] '{p}' matched no untracked file (paths are compared "
                       f"exactly, forward slashes, relative to the repo root).")
         sys.exit(2)
