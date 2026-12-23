@@ -40,3 +40,36 @@ pass_kwargs.py:
 fail_kwargs_missing.py:
   exit: 2
   must_contain: "Function 'build'"
+
+# Valid code that used to be rejected (walrus, async with, __class__, positional-only
+# parameters, a same-named or decorated function, a byte-order mark).
+# A `match` fixture is not here: it cannot parse on Python 3.8/3.9, which would fail this suite
+# there. Checked by hand on 3.10+ instead.
+pass_binding_forms.py:
+  exit: 0
+  must_contain: "[PASS]"
+
+pass_positional_only.py:
+  exit: 0
+  must_contain: "[PASS]"
+
+pass_shadowed_and_decorated.py:
+  exit: 0
+  must_contain: "[PASS]"
+
+pass_bom.py:
+  exit: 0
+  must_contain: "[PASS]"
+
+# Code that parses but the compiler rejects.
+fail_return_outside.py:
+  exit: 2
+  must_contain: "cannot be compiled"
+
+fail_break_outside.py:
+  exit: 2
+  must_contain: "cannot be compiled"
+
+fail_duplicate_argument.py:
+  exit: 2
+  must_contain: "cannot be compiled"

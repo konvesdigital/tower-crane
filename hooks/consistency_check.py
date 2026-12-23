@@ -53,8 +53,25 @@ def names_in_target(target):
         yield from names_in_target(target.value)
 
 
+# Tower Crane's stated minimum Python (setup enforces it). Below it, this check does what it can
+# and reports the rest as "not checked" - see not_checked_notes().
+MIN_PYTHON = (3, 8)
+
+
+def not_checked_notes():
+    """Lines for what this run could not check on the Python it is running under. Empty at or
+    above the minimum. Context for Claude, not a failure."""
+    if sys.version_info >= MIN_PYTHON:
+        return []
+    have = ".".join(str(n) for n in sys.version_info[:3])
+    want = ".".join(str(n) for n in MIN_PYTHON)
+    return [f"not checked: string-key spelling and positional-only parameters "
+            f"(running Python {have}; Tower Crane's minimum is {want})"]
+
+
 def check_file(path):
-    with open(path, "r", encoding="utf-8") as f:
+    # utf-8-sig: a byte-order mark at the start of the file is dropped instead of breaking the parse
+    with open(path, "r", encoding="utf-8-sig") as f:
         source = f.read()
 
     findings = []
@@ -62,14 +79,29 @@ def check_file(path):
     # -- Parse ----------------------------------------------------------------
     try:
         tree = ast.parse(source, filename=path)
-    except SyntaxError as e:
+    except (SyntaxError, ValueError) as e:
         findings.append({
             "severity": "CERTAIN_FAILURE",
-            "lines": str(e.lineno),
-            "issue": f"SyntaxError - file cannot be parsed: {e.msg}",
+            "lines": str(getattr(e, "lineno", None) or "?"),
+            "issue": f"SyntaxError - file cannot be parsed: {getattr(e, 'msg', e)}",
             "example": str(e)
         })
         return findings
+
+    # -- Compile --------------------------------------------------------------
+    # ast.parse accepts code the compiler rejects: `return`/`yield`/`await` outside a function,
+    # `break`/`continue` outside a loop, duplicate argument names, misplaced `from __future__`.
+    # Compiling only builds the code object (nothing runs). The tree is valid, so the other checks
+    # still run after a failure here.
+    try:
+        compile(source, path, "exec", dont_inherit=True)
+    except (SyntaxError, ValueError) as e:
+        findings.append({
+            "severity": "CERTAIN_FAILURE",
+            "lines": str(getattr(e, "lineno", None) or "?"),
+            "issue": f"SyntaxError - file cannot be compiled: {getattr(e, 'msg', e)}",
+            "example": str(e)
+        })
 
     lines = source.splitlines()
 
@@ -77,6 +109,11 @@ def check_file(path):
     assigned_names = {}       # name -> first line assigned
     imported_names = {}       # name -> line
     defined_functions = {}    # name -> (lineno, arg_count, arg_names)
+    # A function name defined more than once (module level, nested, or a method sharing a module
+    # function's name) or wrapped in a decorator cannot be matched to one signature by name alone,
+    # so calls to it are left out of the argument-count check rather than guessed at.
+    def_counts = defaultdict(int)
+    decorated_functions = set()
 
     for node in ast.walk(tree):
         # Assignments (incl. tuple/list/starred unpacking, e.g. `a, b = f()`)
@@ -107,7 +144,12 @@ def check_file(path):
         # Function definitions
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
-            positional = [a.arg for a in args.args]
+            # Positional-only parameters (before `/`) count as positional too; getattr keeps this
+            # working on a Python too old to have them.
+            positional = [a.arg for a in getattr(args, "posonlyargs", [])] + [a.arg for a in args.args]
+            def_counts[node.name] += 1
+            if node.decorator_list:
+                decorated_functions.add(node.name)
             # args.defaults covers the TRAILING N positional args - a call may omit any of
             # them and still be valid, so the call-count check below compares against a
             # [min_args, arg_count] range rather than an exact count.
@@ -116,6 +158,8 @@ def check_file(path):
                 "arg_count": len(positional),
                 "min_args": len(positional) - len(args.defaults),
                 "arg_names": positional,
+                # only these can be passed by keyword (positional-only ones cannot)
+                "kw_names": [a.arg for a in args.args],
                 "has_varargs": args.vararg is not None,
                 "has_varkw": args.kwarg is not None,
             }
@@ -129,8 +173,8 @@ def check_file(path):
             for nm in names_in_target(node.target):
                 if nm not in assigned_names:
                     assigned_names[nm] = node.lineno
-        # With statements (incl. `with f() as (a, b):`)
-        if isinstance(node, ast.With):
+        # With statements (incl. `with f() as (a, b):` and `async with`)
+        if isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
                 if item.optional_vars:
                     for nm in names_in_target(item.optional_vars):
@@ -160,11 +204,27 @@ def check_file(path):
         if isinstance(node, ast.ExceptHandler):
             if node.name and node.name not in assigned_names:
                 assigned_names[node.name] = node.lineno
+        # Assignment expression (walrus), e.g. `n` in `if (n := len(x)) > 2:`
+        if isinstance(node, ast.NamedExpr):
+            for nm in names_in_target(node.target):
+                if nm not in assigned_names:
+                    assigned_names[nm] = node.lineno
+        # `match` capture patterns (Python 3.10+; these node types do not exist on older Pythons,
+        # where such a file cannot parse anyway): `case [first]`, `case x`, `case [*rest]`,
+        # `case {"k": v, **others}`.
+        match_bound = None
+        if hasattr(ast, "MatchAs") and isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            match_bound = node.name
+        elif hasattr(ast, "MatchMapping") and isinstance(node, ast.MatchMapping):
+            match_bound = node.rest
+        if match_bound and match_bound not in assigned_names:
+            assigned_names[match_bound] = getattr(node, "lineno", 0)
 
     all_defined = {**assigned_names, **imported_names}
     builtins = set(dir(__builtins__)) if isinstance(__builtins__, dict) else set(dir(__builtins__))
     builtins.update({"__name__", "__file__", "__doc__", "__package__",
-                     "__spec__", "__loader__", "__builtins__", "True", "False", "None"})
+                     "__spec__", "__loader__", "__builtins__", "True", "False", "None",
+                     "__class__"})  # __class__: implicit cell name inside a method body
 
     # -- Check: undefined name references --------------------------------------
     for node in ast.walk(tree):
@@ -183,7 +243,8 @@ def check_file(path):
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 fname = node.func.id
-                if fname in defined_functions:
+                if fname in defined_functions and def_counts[fname] == 1 \
+                        and fname not in decorated_functions:
                     defn = defined_functions[fname]
                     # A call unpacking *args/**kwargs, or a def accepting *args/**kwargs, is too
                     # dynamic for this simple count to reason about - skip rather than risk a
@@ -198,7 +259,7 @@ def check_file(path):
                     # def's positional-or-keyword params (kwonly-after-*, or a typo) means this
                     # simple model doesn't understand the call - skip rather than guess.
                     keyword_names = [kw.arg for kw in node.keywords]
-                    if any(k not in defn["arg_names"] for k in keyword_names):
+                    if any(k not in defn["kw_names"] for k in keyword_names):
                         continue
                     n_passed = len(node.args) + len(keyword_names)
                     n_expected = defn["arg_count"]
@@ -339,8 +400,11 @@ def main():
     with open(log_file, "w", encoding="utf-8") as lf, \
          open(latest, "w", encoding="utf-8") as ltf:
 
+        notes = not_checked_notes()
         if not findings:
             emit(f"[PASS]  No certain failures found in {basename}", lf, ltf)
+            for note in notes:
+                emit(f"[NOTE]  {note}", lf, ltf)
         else:
             # also_stderr=True on every line: exit code 2 below only gets auto-fed back to
             # Claude Code if the report is actually ON stderr, not just stdout/log files.
@@ -357,6 +421,8 @@ def main():
             emit("", lf, ltf, also_stderr=True)
             emit("=" * 60, lf, ltf, also_stderr=True)
             emit(f"  {len(findings)} certain failure(s) found. Claude must resolve before continuing.", lf, ltf, also_stderr=True)
+            for note in notes:
+                emit(f"  [NOTE] {note}", lf, ltf, also_stderr=True)
             emit("=" * 60, lf, ltf, also_stderr=True)
             emit("", lf, ltf, also_stderr=True)
 
