@@ -317,6 +317,46 @@ def check_file(path):
                 "example": f"Forms found: {unique_forms} - likely the same column referenced inconsistently"
             })
 
+    # -- Check: duplicate definitions and duplicate dict keys (warning) ----------
+    # A def/class name repeated in the same statement list silently replaces the earlier one; a
+    # key repeated in one dict literal silently overrides the earlier value. Reported as facts
+    # only; what to do about it is left to the reader. Defs/classes under a decorator (property
+    # setters, overloads, registrations) and defs in different branches (if/else, try/except) are
+    # not compared. Only literal keys (str, bytes, numbers) are compared.
+    def warn(lineno, issue, detail):
+        findings.append({"severity": "WARNING", "lines": str(lineno), "issue": issue,
+                         "example": detail})
+
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            stmts = getattr(node, field, None)
+            if not isinstance(stmts, list):
+                continue
+            first_seen = {}
+            for st in stmts:
+                if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) \
+                        and not st.decorator_list:
+                    if st.name in first_seen:
+                        warn(st.lineno,
+                             f"'{st.name}' is defined again; it replaces the definition at "
+                             f"line {first_seen[st.name]}",
+                             f"Second definition at line {st.lineno}: `{lines[st.lineno-1].strip()}`")
+                    else:
+                        first_seen[st.name] = st.lineno
+        if isinstance(node, ast.Dict):
+            seen_keys = {}
+            for k in node.keys:
+                if isinstance(k, ast.Constant) and k.value is not None \
+                        and isinstance(k.value, (str, bytes, int, float)):
+                    ident = (type(k.value).__name__, k.value)
+                    if ident in seen_keys:
+                        warn(k.lineno,
+                             f"Dict key {k.value!r} appears twice in one dict; the later value "
+                             f"wins (first at line {seen_keys[ident]})",
+                             f"Repeated key at line {k.lineno}: `{lines[k.lineno-1].strip()}`")
+                    else:
+                        seen_keys[ident] = k.lineno
+
     return findings
 
 
@@ -420,7 +460,9 @@ def main():
                 emit(f"    Detail:  {f['example']}", lf, ltf, also_stderr=True)
             emit("", lf, ltf, also_stderr=True)
             emit("=" * 60, lf, ltf, also_stderr=True)
-            emit(f"  {len(findings)} certain failure(s) found. Claude must resolve before continuing.", lf, ltf, also_stderr=True)
+            n_warn = sum(1 for f in findings if f["severity"] == "WARNING")
+            tail = f" and {n_warn} warning(s)" if n_warn else ""
+            emit(f"  {len(findings) - n_warn} certain failure(s){tail} found. Claude must resolve before continuing.", lf, ltf, also_stderr=True)
             for note in notes:
                 emit(f"  [NOTE] {note}", lf, ltf, also_stderr=True)
             emit("=" * 60, lf, ltf, also_stderr=True)
