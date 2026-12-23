@@ -87,3 +87,12 @@ fail_duplicate_dict_key.py:
 pass_duplicates_legit.py:
   exit: 0
   must_contain: "[PASS]"
+
+# A name bound only in another function or class is not visible here.
+fail_other_scope.py:
+  exit: 2
+  must_contain: "Name 'total' is used where it is not visible"
+
+pass_scopes.py:
+  exit: 0
+  must_contain: "[PASS]"

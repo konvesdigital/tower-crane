@@ -19,6 +19,8 @@
 # surfaces PostToolUse hook output to the calling agent on exit code 2, never on 1. Never exits 1.
 
 import ast
+import builtins
+import symtable
 import sys
 import os
 import io
@@ -40,17 +42,107 @@ def emit(line, log_fh, latest_fh, also_stderr=False):
         print(line, file=sys.stderr)
 
 
-def names_in_target(target):
-    """Yield bound names from an assignment / for / comprehension target.
-    Handles plain names plus tuple/list unpacking and starred targets, e.g.
-    `a`, `(a, b)`, `[a, b]`, `a, *rest`."""
-    if isinstance(target, ast.Name):
-        yield target.id
-    elif isinstance(target, (ast.Tuple, ast.List)):
-        for elt in target.elts:
-            yield from names_in_target(elt)
-    elif isinstance(target, ast.Starred):
-        yield from names_in_target(target.value)
+# Names Python supplies without the file binding them.
+IMPLICIT_NAMES = frozenset(dir(builtins)) | {
+    "__name__", "__file__", "__doc__", "__package__", "__spec__", "__loader__", "__builtins__",
+    "__path__", "__cached__", "__annotations__",
+    "__class__", "__module__", "__qualname__"}  # implicit inside a class or method body
+
+# Scope nodes a symbol table can be matched back to.
+SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def binds(sym):
+    """True when this symbol-table entry gives its name a value (or declares it) in that scope."""
+    return (sym.is_assigned() or sym.is_imported() or sym.is_parameter() or sym.is_namespace()
+            or sym.is_annotated())
+
+
+def body_and_outer(node):
+    """A scope node's children, split into its own body and the parts run by the enclosing scope
+    (decorators, argument defaults, annotations, base classes)."""
+    body = node.body if isinstance(node.body, list) else [node.body]
+    outer = [child for child in ast.iter_child_nodes(node) if child not in body]
+    return body, outer
+
+
+def scope_nodes_within(scope_node):
+    """Every syntax node that belongs to this scope itself, not to a function or class in it."""
+    if isinstance(scope_node, SCOPE_NODES):
+        todo = list(body_and_outer(scope_node)[0])
+    else:
+        todo = list(ast.iter_child_nodes(scope_node))
+    while todo:
+        node = todo.pop()
+        if isinstance(node, SCOPE_NODES):
+            todo.extend(body_and_outer(node)[1])
+            continue
+        yield node
+        todo.extend(ast.iter_child_nodes(node))
+
+
+def unresolved_names(source, path, tree):
+    """Two sorted lists of (line, name): reads of a name the file binds nowhere, and reads of a
+    name that only some other function or class binds, so it cannot be seen from that line.
+    Python's own symbol table (stdlib symtable) says what each scope binds. Raises SyntaxError or
+    ValueError when the file cannot be analysed."""
+    top = symtable.symtable(source, path, "exec")
+    # (table, owner): owner is the nearest module, function, lambda or class table. Comprehension
+    # and annotation tables are not scopes of their own here; what they read counts for the owner.
+    tables = []
+    todo = [(top, top)]
+    while todo:
+        table, owner = todo.pop()
+        if table.get_type() in ("function", "class") \
+                and table.get_name() not in ("genexpr", "listcomp", "setcomp", "dictcomp"):
+            owner = table
+        tables.append((table, owner))
+        todo.extend((child, owner) for child in table.get_children())
+
+    bound_anywhere = {s.get_name() for t, _ in tables for s in t.get_symbols() if binds(s)}
+    module_bound = {s.get_name() for s in top.get_symbols() if binds(s)}
+    module_bound |= {s.get_name() for t, _ in tables for s in t.get_symbols()
+                     if s.is_declared_global() and binds(s)}
+    # `:=` in a module-level comprehension binds a module name, but the module's table does not
+    # record it as assigned.
+    walrus = {n.target.id for n in scope_nodes_within(tree) if isinstance(n, ast.NamedExpr)}
+    module_bound |= walrus
+    bound_anywhere |= walrus
+
+    loads = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    never = sorted({(n.lineno, n.id) for n in loads
+                    if n.id not in bound_anywhere and n.id not in IMPLICIT_NAMES})
+
+    # A star import can give the module any name, so "not visible here" cannot be known.
+    if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
+           for n in ast.walk(tree)):
+        return never, []
+
+    scope_nodes = defaultdict(list)
+    for node in ast.walk(tree):
+        if isinstance(node, SCOPE_NODES):
+            scope_nodes[(getattr(node, "name", "lambda"), node.lineno)].append(node)
+
+    elsewhere = set()
+    for table, owner in tables:
+        if table.get_type() not in ("module", "function", "class"):
+            continue  # annotation and type-parameter tables: not run where they are written
+        for sym in table.get_symbols():
+            name = sym.get_name()
+            if not sym.is_referenced() or not (table is top or sym.is_global()):
+                continue
+            if name in module_bound or name not in bound_anywhere or name in IMPLICIT_NAMES:
+                continue
+            if owner is top:
+                nodes = [tree]
+            else:
+                nodes = scope_nodes[(owner.get_name(), owner.get_lineno())]
+            found = [n.lineno for sn in nodes for n in scope_nodes_within(sn)
+                     if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id == name]
+            # Never drop a finding because its line could not be placed.
+            for line in found or [table.get_lineno()]:
+                elsewhere.add((line, name))
+    return never, sorted(elsewhere)
 
 
 # Tower Crane's stated minimum Python (setup enforces it). Below it, this check does what it can
@@ -106,8 +198,6 @@ def check_file(path):
     lines = source.splitlines()
 
     # -- Collect definitions ---------------------------------------------------
-    assigned_names = {}       # name -> first line assigned
-    imported_names = {}       # name -> line
     defined_functions = {}    # name -> (lineno, arg_count, arg_names)
     # A function name defined more than once (module level, nested, or a method sharing a module
     # function's name) or wrapped in a decorator cannot be matched to one signature by name alone,
@@ -116,31 +206,6 @@ def check_file(path):
     decorated_functions = set()
 
     for node in ast.walk(tree):
-        # Assignments (incl. tuple/list/starred unpacking, e.g. `a, b = f()`)
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                for nm in names_in_target(target):
-                    if nm not in assigned_names:
-                        assigned_names[nm] = node.lineno
-        # Augmented assignments (+=, etc.)
-        if isinstance(node, ast.AugAssign):
-            if isinstance(node.target, ast.Name):
-                if node.target.id not in assigned_names:
-                    assigned_names[node.target.id] = node.lineno
-        # Annotated assignments (x: int = ...)
-        if isinstance(node, ast.AnnAssign):
-            if isinstance(node.target, ast.Name):
-                if node.target.id not in assigned_names:
-                    assigned_names[node.target.id] = node.lineno
-        # Imports
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                name = alias.asname if alias.asname else alias.name.split(".")[0]
-                imported_names[name] = node.lineno
-        if isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                name = alias.asname if alias.asname else alias.name
-                imported_names[name] = node.lineno
         # Function definitions
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
@@ -163,80 +228,22 @@ def check_file(path):
                 "has_varargs": args.vararg is not None,
                 "has_varkw": args.kwarg is not None,
             }
-            # Function name is also a defined name
-            assigned_names[node.name] = node.lineno
-        # Class definitions
-        if isinstance(node, ast.ClassDef):
-            assigned_names[node.name] = node.lineno
-        # For loop variables (incl. tuple/list/starred unpacking, e.g. `for k, v in d.items()`)
-        if isinstance(node, (ast.For, ast.AsyncFor)):
-            for nm in names_in_target(node.target):
-                if nm not in assigned_names:
-                    assigned_names[nm] = node.lineno
-        # With statements (incl. `with f() as (a, b):` and `async with`)
-        if isinstance(node, (ast.With, ast.AsyncWith)):
-            for item in node.items:
-                if item.optional_vars:
-                    for nm in names_in_target(item.optional_vars):
-                        if nm not in assigned_names:
-                            assigned_names[nm] = node.lineno
-        # Locally-bound names (fix for local-binding false positives):
-        # function / lambda parameters, comprehension targets, and `except ... as`.
-        # These are Load-referenced inside their scope but were never collected,
-        # so the flat undefined-name check wrongly flagged them. This does NOT make
-        # the check scope-aware (still one flat namespace) - it only stops valid
-        # code from failing.
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            a = node.args
-            for arg in (a.posonlyargs + a.args + a.kwonlyargs):
-                if arg.arg not in assigned_names:
-                    assigned_names[arg.arg] = node.lineno
-            if a.vararg and a.vararg.arg not in assigned_names:
-                assigned_names[a.vararg.arg] = node.lineno
-            if a.kwarg and a.kwarg.arg not in assigned_names:
-                assigned_names[a.kwarg.arg] = node.lineno
-        # Comprehension targets, e.g. `x` (and unpacked forms) in [x for x in items]
-        if isinstance(node, ast.comprehension):
-            for nm in names_in_target(node.target):
-                if nm not in assigned_names:
-                    assigned_names[nm] = getattr(node.target, "lineno", node.target.col_offset)
-        # Exception binding, e.g. `e` in `except Exception as e`
-        if isinstance(node, ast.ExceptHandler):
-            if node.name and node.name not in assigned_names:
-                assigned_names[node.name] = node.lineno
-        # Assignment expression (walrus), e.g. `n` in `if (n := len(x)) > 2:`
-        if isinstance(node, ast.NamedExpr):
-            for nm in names_in_target(node.target):
-                if nm not in assigned_names:
-                    assigned_names[nm] = node.lineno
-        # `match` capture patterns (Python 3.10+; these node types do not exist on older Pythons,
-        # where such a file cannot parse anyway): `case [first]`, `case x`, `case [*rest]`,
-        # `case {"k": v, **others}`.
-        match_bound = None
-        if hasattr(ast, "MatchAs") and isinstance(node, (ast.MatchAs, ast.MatchStar)):
-            match_bound = node.name
-        elif hasattr(ast, "MatchMapping") and isinstance(node, ast.MatchMapping):
-            match_bound = node.rest
-        if match_bound and match_bound not in assigned_names:
-            assigned_names[match_bound] = getattr(node, "lineno", 0)
-
-    all_defined = {**assigned_names, **imported_names}
-    builtins = set(dir(__builtins__)) if isinstance(__builtins__, dict) else set(dir(__builtins__))
-    builtins.update({"__name__", "__file__", "__doc__", "__package__",
-                     "__spec__", "__loader__", "__builtins__", "True", "False", "None",
-                     "__class__"})  # __class__: implicit cell name inside a method body
 
     # -- Check: undefined name references --------------------------------------
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            name = node.id
-            if name not in all_defined and name not in builtins:
-                findings.append({
-                    "severity": "CERTAIN_FAILURE",
-                    "lines": str(node.lineno),
-                    "issue": f"Name '{name}' is used but never defined or imported in this file",
-                    "example": f"Referenced at line {node.lineno}: `{lines[node.lineno-1].strip()}`"
-                })
+    try:
+        never, elsewhere = unresolved_names(source, path, tree)
+    except (SyntaxError, ValueError):
+        never, elsewhere = [], []  # the compile step above has already reported the file
+    for found, what in ((never, "is used but never defined or imported in this file"),
+                        (elsewhere, "is used where it is not visible: only another function or "
+                                    "class defines it")):
+        for lineno, name in found:
+            findings.append({
+                "severity": "CERTAIN_FAILURE",
+                "lines": str(lineno),
+                "issue": f"Name '{name}' {what}",
+                "example": f"Referenced at line {lineno}: `{lines[lineno-1].strip()}`"
+            })
 
     # -- Check: function call argument count mismatches -------------------------
     for node in ast.walk(tree):
