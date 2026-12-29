@@ -424,6 +424,8 @@ def prepare_store(store):
 
 def commit_store(hub_root, folder=STORE, message='memory sync'):
     """Commit memory files on this machine; a merge refuses to run over uncommitted ones."""
+    if folder == STORE and (Path(hub_root) / STORE).is_dir():
+        prepare_store(Path(hub_root) / STORE)  # this machine's state must be ignored first
     if (git_publish.is_repo(hub_root)
             and _git(hub_root, 'status', '--porcelain', '--', folder).stdout.strip()):
         _git(hub_root, 'add', '--', folder)

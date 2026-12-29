@@ -474,6 +474,19 @@ def test_messages(tmp):
     check('message: sent once back online', 'Sent to your other machines: gamma' in said, said)
 
 
+def test_state_never_committed(tmp):
+    bare, one, two = make_pair(tmp)
+    folder = ms.memory_folder(one.hub, one.claude)
+    folder.mkdir(parents=True)
+    (folder / 'alpha.md').write_text(NOTE.format('alpha', 'a'), encoding='utf-8')
+    for kind in ('SessionStart', 'UserPromptSubmit'):  # a hub's very first session
+        hook.handle({'hook_event_name': kind, 'cwd': str(one.hub), 'session_id': 's'}, one.hub, 'ONE',
+                    one.claude)
+    tracked = git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout
+    check('first sync commits no machine state', 'memory/_hub/alpha.md' in tracked
+          and '.state' not in tracked, tracked)
+
+
 def test_folder_name():
     check('folder name', ms.folder_name('C:\\Users\\x\\My Docs\\tower_crane')
           == 'C--Users-x-My-Docs-tower-crane')
@@ -487,7 +500,8 @@ def main():
                  test_dry_run_and_adopt, test_hook, test_lock,
                  test_quick_resume,
                  test_checkpoint_from_project,
-                 test_messages):
+                 test_messages,
+                 test_state_never_committed):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             test(tmp)
     print(f'\n{len(FAILS)} failure(s)')
