@@ -28,7 +28,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config_lib
 import git_publish as gp
+import memory_sync
 from git_publish import resolve_untracked
 
 
@@ -70,6 +72,28 @@ def porcelain_status(root):
             i += 1  # skip the old-path field a rename/copy carries alongside the new path
         (untracked if code == '??' else tracked).append(path)
     return tracked, untracked
+
+
+def save_to_hub(root):
+    """Send this project's memory and shared resources waiting in the hub, so saving them never
+    needs a hub session. False when something was left unsent."""
+    toolkit = Path(__file__).resolve().parent.parent
+    try:
+        host = config_lib.get_shared_config(toolkit)['host_id']
+        sent, messages = memory_sync.save_from_project(toolkit.parent, host,
+                                                       memory_sync.claude_dir(), root)
+    except Exception as e:  # noqa: BLE001 - the project's own checkpoint has already happened
+        print(f'[HUB-BLOCKED] memory and shared resources not sent: {type(e).__name__}: {e}')
+        return False
+    for line in messages:
+        print(line)
+    failed = any(m.startswith(('[NOT-PUSHED]', '[PULL-BLOCKED]', '[FAILED]')) for m in messages)
+    if failed:
+        print('[HUB-BLOCKED] memory or shared resources are still only on this machine; running '
+              'checkpoint again retries.')
+    elif sent:
+        print('[HUB-PUSHED] memory and shared resources sent.')
+    return not failed
 
 
 def main():
@@ -134,10 +158,12 @@ def main():
         if result.committed:
             print("The commit is kept locally; running checkpoint again retries the push.")
 
+    hub_ok = save_to_hub(root)
+
     dirty = tracked_dirty(root)
     print("[CLEAN] working tree (tracked files)." if not dirty else
           f"[WARNING] still uncommitted TRACKED changes:\n{dirty}")
-    sys.exit(0 if (result.ok and not dirty) else 1)
+    sys.exit(0 if (result.ok and hub_ok and not dirty) else 1)
 
 
 if __name__ == '__main__':

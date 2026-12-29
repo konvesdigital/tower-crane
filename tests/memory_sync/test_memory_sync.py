@@ -13,6 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import memory_sync as ms
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'hooks'))
+import memory_sync_hook as hook
+
 FAILS = []
 NOTE = '---\nname: {0}\ndescription: d\nmetadata: \n  type: user\n---\n\n{1}\n'
 
@@ -195,8 +198,8 @@ def test_push_race(tmp):
     two.save('alpha', 'race two')
     real_pull, fired = ms.pull_hub, []
 
-    def pull_then_lose_the_race(root):
-        out = real_pull(root)
+    def pull_then_lose_the_race(root, fetch=True):
+        out = real_pull(root, fetch)
         if not fired and Path(root) == two.hub:
             fired.append(True)
             one.sync()
@@ -247,6 +250,164 @@ def test_index_layout():
     check('added line stays under its heading', merged == hub, merged)
 
 
+def test_hook(tmp):
+    bare, one, two = make_pair(tmp)
+    project = one.hub
+    folder = ms.memory_folder(project, one.claude)
+
+    def run(kind, **kw):
+        return hook.handle(dict(hook_event_name=kind, cwd=str(project), **kw), one.hub, 'ONE',
+                           one.claude)
+
+    out = run('SessionStart', source='startup')
+    check('start: watches the memory folder',
+          out['hookSpecificOutput']['watchPaths'] == [str(folder)] and folder.is_dir(), out)
+    check('start: quiet when nothing is wrong', 'systemMessage' not in out, out)
+    note = folder / 'alpha.md'
+    note.write_text(NOTE.format('alpha', 'a'), encoding='utf-8')
+    check('change: silent', run('FileChanged', file_path=str(note), event='add') is None)
+    check('change: synced and pushed',
+          'memory/_hub/alpha.md' in git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout)
+    saved = {'tool_name': 'Write', 'tool_input': {'file_path': str(note)}}
+    check('write: saved', run('PostToolUse', tool_response={'type': 'create'}, **saved)
+          == {'systemMessage': 'Memory saved: alpha'})
+    check('write: updated', run('PostToolUse', tool_response={'type': 'update'}, **saved)
+          == {'systemMessage': 'Memory updated: alpha'})
+    check('write: index and other files silent', not any(
+        run('PostToolUse', tool_input={'file_path': str(p)}, tool_name='Write')
+        for p in (folder / ms.INDEX, project / 'a.txt')))
+
+    extra = folder / 'beta.md'
+    extra.write_text(NOTE.format('beta', 'b'), encoding='utf-8')
+    run('FileChanged', file_path=str(extra), event='add')
+
+    def remote_files():
+        return git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout
+
+    extra.unlink()
+    run('FileChanged', file_path=str(extra), event='unlink')
+    check('delete: waits for the index change', 'beta.md' in remote_files())
+    run('FileChanged', file_path=str(folder / ms.INDEX), event='change')
+    (folder / ms.INDEX).write_text('', encoding='utf-8')
+    run('FileChanged', file_path=str(folder / ms.INDEX), event='change')
+    check('delete: passed on', 'beta.md' not in remote_files(), remote_files())
+
+    git(one.hub, 'remote', 'set-url', 'origin', str(Path(tmp) / 'missing.git'))
+    note.write_text(NOTE.format('alpha', 'offline'), encoding='utf-8')
+    run('FileChanged', file_path=str(note), event='change')
+    out = run('PostToolUse', tool_response={'type': 'update'}, **saved)
+    check('change: trouble shown at the next save', '[NOT-PUSHED]' in out['systemMessage'], out)
+    git(one.hub, 'remote', 'set-url', 'origin', str(bare))
+    hook.keep_notices(one.hub, '_hub', ['[NOT-PUSHED] left over from a killed session'])
+    out = run('UserPromptSubmit', session_id='s9', prompt='hello')
+    check('first message: drops a push notice this sync has resolved', out is None, out)
+    other = Path(tmp) / 'elsewhere'
+    other.mkdir()
+    check('unconnected folder does nothing', hook.handle(
+        {'hook_event_name': 'SessionStart', 'cwd': str(other)}, one.hub, 'ONE', one.claude) is None)
+
+
+def test_lock(tmp):
+    store = Path(tmp) / 'memory'
+    scripts = Path(ms.__file__).parent
+    holder = subprocess.Popen(
+        [sys.executable, '-c', 'import sys, time; from pathlib import Path; '
+         f'sys.path.insert(0, {str(scripts)!r}); import memory_sync as ms\n'
+         f'with ms.lock(Path({str(store)!r})):\n print("held", flush=True); time.sleep(60)'],
+        stdout=subprocess.PIPE, text=True)
+    held = holder.stdout.readline().strip() == 'held'
+    wait, ms.LOCK_WAIT_SECONDS = ms.LOCK_WAIT_SECONDS, 1
+    try:
+        with ms.lock(store):
+            second = 'taken'
+    except RuntimeError:
+        second = 'refused'
+    check('lock: one sync at a time', held and second == 'refused', second)
+    holder.kill()
+    holder.wait()
+    started = time.time()
+    with ms.lock(store):
+        pass
+    check('lock: freed when the holder is killed', time.time() - started < 1)
+    ms.LOCK_WAIT_SECONDS = wait
+
+
+def test_quick_resume(tmp):
+    bare, one, two = make_pair(tmp)
+    folder = ms.memory_folder(two.hub, two.claude)
+
+    def run(kind, **kw):
+        return hook.handle(dict(hook_event_name=kind, cwd=str(two.hub), **kw), two.hub, 'TWO',
+                           two.claude)
+
+    def other_machine_saves(body):
+        source = ms.memory_folder(one.hub, one.claude)
+        source.mkdir(parents=True, exist_ok=True)
+        (source / 'alpha.md').write_text(NOTE.format('alpha', body), encoding='utf-8')
+        ms.run_sync(one.hub, 'ONE', one.claude, {hook.ms.HUB_SLUG: source})
+
+    other_machine_saves('first')
+    run('SessionStart', source='startup')
+    check('start: does not ask GitHub', not (folder / 'alpha.md').exists())
+    check('quick resume: nothing pulled', run('UserPromptSubmit', session_id='s1',
+          prompt='Quick resume.') is None and not (folder / 'alpha.md').exists())
+    check('quick resume: stays skipped for the session',
+          run('UserPromptSubmit', session_id='s1', prompt='go on') is None
+          and not (folder / 'alpha.md').exists())
+    out = run('UserPromptSubmit', session_id='s2', prompt='resume')
+    check('other first message: pulled and handed to Claude', (folder / 'alpha.md').exists()
+          and 'first' in out['hookSpecificOutput']['additionalContext'], out)
+    other_machine_saves('second')
+    check('later messages do not pull',
+          run('UserPromptSubmit', session_id='s2', prompt='go on') is None
+          and 'first' in (folder / 'alpha.md').read_text())
+    run('SessionStart', source='compact', session_id='s2')
+    run('UserPromptSubmit', session_id='s2', prompt='go on')
+    check('compact: still not a first message', 'first' in (folder / 'alpha.md').read_text())
+    run('SessionStart', source='resume', session_id='s2')
+    run('UserPromptSubmit', session_id='s2', prompt='go on')
+    check('reopened session pulls again', 'second' in (folder / 'alpha.md').read_text())
+    other_machine_saves('third')
+    run('UserPromptSubmit', session_id='s1', prompt='resume')
+    check('typed resume pulls after quick resume', 'third' in (folder / 'alpha.md').read_text())
+
+
+def test_checkpoint_from_project(tmp):
+    bare, one, two = make_pair(tmp)
+    project = Path(tmp) / 'proj'
+    project.mkdir()
+    (one.hub / 'consumers').mkdir()
+    (one.hub / 'consumers' / 'proj.md').write_text(
+        f'```yaml\nname: P\nhosts:\n  ONE:\n    path: {project.as_posix()}\n```\n', encoding='utf-8')
+    folder = ms.memory_folder(project, one.claude)
+    folder.mkdir(parents=True)
+    (folder / 'alpha.md').write_text(NOTE.format('alpha', 'a'), encoding='utf-8')
+
+    def save():
+        return ms.save_from_project(one.hub, 'ONE', one.claude, project)
+
+    def remote():
+        return git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout
+
+    check('checkpoint: does not start syncing memory', save() == (False, [])
+          and 'memory/' not in remote())
+    (one.hub / 'shared_resources').mkdir()
+    (one.hub / 'shared_resources' / 'r.md').write_text('r', encoding='utf-8')
+    git(one.hub, 'remote', 'set-url', 'origin', str(Path(tmp) / 'missing.git'))
+    sent, m = save()
+    check('checkpoint offline: reported', not sent and has(m, '[NOT-PUSHED]'), m)
+    git(one.hub, 'remote', 'set-url', 'origin', str(bare))
+    sent, m = save()
+    check('checkpoint: waiting resource sent', sent and 'shared_resources/r.md' in remote(), m)
+    ms.run_sync(one.hub, 'ONE', one.claude, {'proj': folder})
+    (folder / 'beta.md').write_text(NOTE.format('beta', 'b'), encoding='utf-8')
+    sent, m = save()
+    check('checkpoint: a note no hook copied is sent', sent and 'memory/proj/beta.md' in remote(), m)
+    check('checkpoint: nothing waiting is quiet', save() == (False, []))
+    check('checkpoint: unconnected folder ignored',
+          ms.save_from_project(one.hub, 'ONE', one.claude, Path(tmp)) == (False, []))
+
+
 def test_folder_name():
     check('folder name', ms.folder_name('C:\\Users\\x\\My Docs\\tower_crane')
           == 'C--Users-x-My-Docs-tower-crane')
@@ -257,7 +418,9 @@ def main():
     test_index_layout()
     for test in (test_copy_and_merge, test_conflicts, test_held_deletions,
                  test_git_clash_and_offline, test_push_race,
-                 test_dry_run_and_adopt):
+                 test_dry_run_and_adopt, test_hook, test_lock,
+                 test_quick_resume,
+                 test_checkpoint_from_project):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             test(tmp)
     print(f'\n{len(FAILS)} failure(s)')

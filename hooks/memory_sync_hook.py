@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""
+memory_sync_hook.py - runs scripts\\memory_sync.py from Claude Code hooks, for the session's own
+project only. One script for four events:
+
+  SessionStart      sync with what is on this machine (no network), name the memory folder for
+                    FileChanged to watch, show waiting notices
+  UserPromptSubmit  first message, and any message that is just `resume`: unless it is `quick resume`, which says this machine is
+                    current, pull and push, and give Claude the notes that arrived
+  FileChanged       sync and push; prints nothing (Claude Code does not keep such a message)
+  PostToolUse       (Write|Edit) say that a memory was saved or updated
+
+Anything a FileChanged sync needs to say is kept in memory\\.state\\ and shown by a later
+event. A session in a folder that is not a connected project does nothing. A hook must not get
+in the way of work, so every failure is reported as a message and the exit code is always 0.
+"""
+
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
+import config_lib  # noqa: E402
+import memory_sync as ms  # noqa: E402
+
+# Messages the user should see; the rest describe ordinary copying.
+NOTICE_TAGS = ('[CONFLICT]', '[KEPT]', '[HELD]', '[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]',
+               '[INDEX-FULL]', '[DUPLICATE]', '[FAILED]')
+TRANSIENT_TAGS = ('[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]')
+INSTRUCTION = 'Create and update memory files with the Write and Edit tools.'
+LOG_LIMIT = 100 * 1024
+CONTEXT_LIMIT = 8000  # characters of arrived notes handed to Claude
+MARKER_DAYS = 7
+
+
+def session_project(hub_root, host, cwd):
+    """The slug of the connected project this session is in, or None. A folder inside a project's
+    repository counts; a repository nested in it does not."""
+    here = ms._norm(ms.repo_root(cwd))
+    for slug, path in ms.connected_projects(hub_root, host).items():
+        if ms._norm(ms.repo_root(path)) == here:
+            return slug, path
+    return None
+
+
+def inside(path, folder):
+    """`path` relative to `folder`, or None when it is not under it."""
+    try:
+        rel = os.path.relpath(ms._norm(path), ms._norm(folder))
+    except ValueError:  # another drive
+        return None
+    return None if rel == '.' or rel.startswith('..') else Path(path).name
+
+
+def state_file(hub_root, name):
+    return Path(hub_root) / ms.STORE / '.state' / name
+
+
+def log(hub_root, text):
+    path = state_file(hub_root, 'hook.log')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.stat().st_size > LOG_LIMIT:
+        path.unlink()
+    with open(path, 'a', encoding='utf-8', errors='replace') as f:
+        f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {text}\n')
+
+
+def keep_notices(hub_root, slug, lines):
+    if lines:
+        path = state_file(hub_root, f'notices-{slug}.txt')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'a', encoding='utf-8', errors='replace') as f:
+            f.write(''.join(line + '\n' for line in lines))
+
+
+def take_notices(hub_root, slug):
+    path = state_file(hub_root, f'notices-{slug}.txt')
+    try:
+        lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        path.unlink()
+    except OSError:
+        return []
+    return list(dict.fromkeys(lines))
+
+
+def marker_file(hub_root, session):
+    return state_file(hub_root, f'session-{re.sub(r"[^A-Za-z0-9-]", "", session)}')
+
+
+def first_message(hub_root, session):
+    """True once per opening of a session."""
+    if not session:
+        return True
+    state = state_file(hub_root, '')
+    state.mkdir(parents=True, exist_ok=True)
+    for old in state.glob('session-*'):
+        if time.time() - old.stat().st_mtime > MARKER_DAYS * 86400:
+            old.unlink(missing_ok=True)
+    marker = marker_file(hub_root, session)
+    if marker.exists():
+        return False
+    marker.touch()
+    return True
+
+
+def said(prompt):
+    return ' '.join(re.findall(r'[a-z]+', (prompt or '').lower()))
+
+
+def is_quick_resume(prompt):
+    return said(prompt).startswith('quick resume')
+
+
+def arrived(folder, slug, messages):
+    """What to tell Claude about notes another machine changed, or ''. Its memory index was loaded
+    before they arrived."""
+    parts = []
+    for message in messages:
+        m = re.match(rf'\[(FROM HUB|DELETED)\] {re.escape(slug)}/(\S+\.md)', message)
+        if not m or m.group(2) == ms.INDEX:
+            continue
+        path = Path(folder) / m.group(2)
+        if path.is_file():
+            parts.append(f'--- {path}\n{ms.strip_stamp(ms.read_text(path))}')
+        else:
+            parts.append(f'--- {path}\nThis memory was deleted.')
+    if not parts:
+        return ''
+    text = ('These memories changed on another machine after your memory index was loaded. They '
+            'replace what you loaded:\n' + '\n'.join(parts))
+    if len(text) > CONTEXT_LIMIT:
+        text = ('Memories changed on another machine after your memory index was loaded. Read '
+                'these again before relying on them:\n'
+                + '\n'.join(p.split('\n', 1)[0][4:] for p in parts))
+    return text
+
+
+def sync(hub_root, host, claude, slug, folder, label, **network):
+    started = time.time()
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        messages = ms.run_sync(hub_root, host, claude, {slug: folder}, **network)
+    except Exception as e:  # noqa: BLE001 - the session still needs its watch list
+        messages = [f'[FAILED] {slug}: {type(e).__name__}: {e}']
+    log(hub_root, f'{label} {slug} {time.time() - started:.1f}s {" | ".join(messages)}')
+    return messages
+
+
+def handle(event, hub_root, host, claude):
+    """The hook's JSON output for one event, or None for no output."""
+    kind = event.get('hook_event_name')
+    found = session_project(hub_root, host, event.get('cwd') or os.getcwd())
+    if not found:
+        return None
+    slug, project = found
+    folder = ms.memory_folder(project, claude)
+
+    if kind == 'PostToolUse':
+        target = (event.get('tool_input') or {}).get('file_path') or ''
+        name = inside(target, folder)
+        if not name or name == ms.INDEX or not name.endswith('.md'):
+            return None
+        response = event.get('tool_response')
+        new = isinstance(response, dict) and response.get('type') == 'create'
+        lines = [f'Memory {"saved" if new else "updated"}: {name[:-3]}']
+        return {'systemMessage': '\n'.join(lines + take_notices(hub_root, slug))}
+
+    if kind == 'UserPromptSubmit':
+        first = first_message(hub_root, event.get('session_id'))
+        if not first and said(event.get('prompt')) != 'resume':  # `resume` always syncs
+            return None
+        if is_quick_resume(event.get('prompt')):
+            log(hub_root, f'{kind} {slug} quick resume: GitHub not asked')
+            return None
+        messages = sync(hub_root, host, claude, slug, folder, kind)
+        waiting = take_notices(hub_root, slug)
+        if not any(m.startswith(TRANSIENT_TAGS) for m in messages):  # this sync got through
+            waiting = [m for m in waiting if not m.startswith(TRANSIENT_TAGS)]
+        notices = list(dict.fromkeys(
+            waiting + [m for m in messages if m.startswith(NOTICE_TAGS)]))
+        out = {}
+        if notices:
+            out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices)
+        context = arrived(folder, slug, messages)
+        if context:
+            out['hookSpecificOutput'] = dict(hookEventName=kind, additionalContext=context)
+        return out or None
+
+    if kind == 'FileChanged':
+        # After deleting a note Claude edits MEMORY.md; syncing now would change it under that
+        # edit. The MEMORY.md change, or the next session, passes the deletion on.
+        if event.get('event') == 'unlink' or inside(event.get('file_path') or '', folder) is None:
+            return None
+        # A push merges what it finds on GitHub, so there is no separate pull.
+        messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("event")}',
+                        pull=False)
+        keep_notices(hub_root, slug, [m for m in messages if m.startswith(NOTICE_TAGS)])
+        return None
+
+    if kind != 'SessionStart':
+        return None
+    # A reopened or cleared session gets a first message again; compacting does not.
+    if event.get('source') != 'compact' and event.get('session_id'):
+        marker_file(hub_root, event['session_id']).unlink(missing_ok=True)
+    messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("source")}',
+                    pull=False, push=False)
+    waiting = take_notices(hub_root, slug)
+    # Push and connection trouble is left for the first message, which finds out if it still holds.
+    keep_notices(hub_root, slug, [m for m in waiting if m.startswith(TRANSIENT_TAGS)])
+    notices = list(dict.fromkeys(
+        [m for m in waiting if not m.startswith(TRANSIENT_TAGS)]
+        + [m for m in messages if m.startswith(NOTICE_TAGS)]))
+    if ms.cloud_memory_on(claude):
+        notices.append('Cloud memory looks to be on for this computer. Tower Crane does not sync '
+                       'notes that are kept in your Claude account.')
+    # Claude Code's own output names; its input spells the first one hook_event_name.
+    out = {'hookSpecificOutput': dict(hookEventName=kind, watchPaths=[str(folder)],
+                                      additionalContext=INSTRUCTION)}
+    if notices:
+        out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices)
+    return out
+
+
+def main():
+    # A stalled connection gives up instead of holding the session.
+    os.environ.setdefault('GIT_HTTP_LOW_SPEED_LIMIT', '1000')
+    os.environ.setdefault('GIT_HTTP_LOW_SPEED_TIME', '10')
+    toolkit = Path(__file__).resolve().parent.parent
+    try:
+        event = json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace'))
+        # stdout carries the hook's JSON; a notice printed by shared code would spoil it.
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            host = config_lib.get_shared_config(toolkit)['host_id']
+            out = handle(event, toolkit.parent, host, ms.claude_dir())
+        notice = said.getvalue().strip()
+        if notice and event.get('hook_event_name') != 'FileChanged':
+            out = dict(out or {})
+            out['systemMessage'] = '\n'.join(filter(None, [notice, out.get('systemMessage')]))
+    except Exception as e:  # noqa: BLE001 - report, never block
+        out = {'systemMessage': f'Memory sync failed: {type(e).__name__}: {e}'}
+    if out:
+        print(json.dumps(out))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

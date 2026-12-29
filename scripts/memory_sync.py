@@ -44,10 +44,11 @@ import registry_lib  # noqa: E402
 
 HUB_SLUG = '_hub'
 STORE = 'memory'
+RESOURCES = 'shared_resources'
 INDEX = 'MEMORY.md'
 STAMP_KEYS = ('tc_saved_host', 'tc_saved_project')
 INDEX_WARN_LINES, INDEX_WARN_BYTES = 180, 22 * 1024  # Claude Code loads 200 lines / 25KB
-LOCK_STALE_SECONDS = 120
+LOCK_WAIT_SECONDS = 40  # shorter than any hook timeout
 
 _STAMP_LINE = re.compile(r'^[ \t]*(tc_saved_host|tc_saved_project):[ \t]*(.*?)[ \t]*\n', re.M)
 _FRONTMATTER = re.compile(r'\A---\n(.*?\n)---[ \t]*(\n|\Z)', re.S)
@@ -283,11 +284,16 @@ def plan_sync(base, local, hub, host, slug, local_time, hub_time, elsewhere=None
 
 
 def apply_folder(folder, before, after):
+    """Write what differs. A file that changed since `before` was read is left for the next run."""
+    def unchanged(name):
+        path = Path(folder) / name
+        return (read_text(path) if path.is_file() else None) == before.get(name)
+
     for name, text in after.items():
-        if before.get(name) != text:
+        if before.get(name) != text and unchanged(name):
             write_text(Path(folder) / name, text)
     for name in before:
-        if name not in after:
+        if name not in after and unchanged(name):
             (Path(folder) / name).unlink()
 
 
@@ -381,27 +387,32 @@ def _git(repo, *args):
     return git_publish._git(repo, list(args))
 
 
+def _try_lock(handle):
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def lock(store):
-    """One sync at a time on this machine."""
+    """One sync at a time on this machine. The operating system releases the lock if the process is
+    killed, as Claude Code does to a hook still running when a session ends."""
     path = store / '.state' / 'lock'
     path.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(100):
-        try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL))
-            break
-        except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - path.stat().st_mtime > LOCK_STALE_SECONDS:
-                    path.unlink()
+    with open(path, 'a+b') as handle:
+        deadline = time.time() + LOCK_WAIT_SECONDS
+        while not _try_lock(handle):
+            if time.time() > deadline:
+                raise RuntimeError(f'another memory sync is still running ({path})')
             time.sleep(0.1)
-    else:
-        raise RuntimeError(f'another memory sync holds {path}')
-    try:
-        yield
-    finally:
-        with contextlib.suppress(OSError):
-            path.unlink()
+        yield  # closing the file releases the lock
 
 
 def prepare_store(store):
@@ -410,7 +421,15 @@ def prepare_store(store):
             write_text(store / name, text)
 
 
-def pull_hub(hub_root):
+def commit_store(hub_root, folder=STORE, message='memory sync'):
+    """Commit memory files on this machine; a merge refuses to run over uncommitted ones."""
+    if (git_publish.is_repo(hub_root)
+            and _git(hub_root, 'status', '--porcelain', '--', folder).stdout.strip()):
+        _git(hub_root, 'add', '--', folder)
+        _git(hub_root, 'commit', '-m', message, '--', folder)
+
+
+def pull_hub(hub_root, fetch=True):
     """Merge origin's commits into the hub. A clash inside memory\\ is resolved here (newer wins,
     older kept); any other clash aborts the merge. Returns messages."""
     if not (git_publish.is_repo(hub_root) and git_publish.has_origin(hub_root)):
@@ -418,7 +437,8 @@ def pull_hub(hub_root):
     branch = git_publish.current_branch(hub_root)
     if not branch:
         return ['[OFFLINE] the hub is on a detached HEAD; synced with the copy on disk.']
-    if _git(hub_root, 'fetch', 'origin').returncode != 0:
+    commit_store(hub_root)
+    if fetch and _git(hub_root, 'fetch', 'origin').returncode != 0:
         return ['[OFFLINE] could not fetch; synced with the hub copy on disk.']
     if not git_publish.ahead_behind(hub_root, branch)[1]:
         return []
@@ -546,15 +566,16 @@ def sync_project(hub_root, host, slug, folder, claude, dry_run=False, confirm_de
 
 
 def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
-             confirm_deletions=False):
-    """Pull, sync each {slug: memory folder}, commit and push. Returns messages."""
+             confirm_deletions=False, pull=True, push=True):
+    """Pull, sync each {slug: memory folder}, commit and push. Returns messages. Without `pull`,
+    only what was already fetched is merged; without `push`, the commit stays on this machine."""
     hub_root = Path(hub_root)
     store = hub_root / STORE
     messages = []
     with (contextlib.nullcontext() if dry_run else lock(store)):
         if not dry_run:
             if use_git:
-                messages += pull_hub(hub_root)
+                messages += pull_hub(hub_root, fetch=pull)
             prepare_store(store)
         for slug, folder in projects.items():
             try:
@@ -563,8 +584,45 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
             except (OSError, ValueError, KeyError) as e:  # one project must not stop the rest
                 messages.append(f'[FAILED] {slug}: {e}')
         if use_git and not dry_run:
-            messages += publish_store(hub_root, host)
+            if not push:
+                commit_store(hub_root)
+            elif something_to_send(hub_root):
+                messages += publish_store(hub_root, host)
     return messages
+
+
+def something_to_send(hub_root, folders=(STORE,)):
+    """Uncommitted files in `folders`, or a commit origin did not have when last fetched."""
+    if not git_publish.is_repo(hub_root):
+        return False
+    if _git(hub_root, 'status', '--porcelain', '--', *folders).stdout.strip():
+        return True
+    branch = git_publish.current_branch(hub_root)
+    return bool(branch and git_publish.has_origin(hub_root)
+                and git_publish.ahead_behind(hub_root, branch)[0])
+
+
+def save_from_project(hub_root, host, claude, project_root):
+    """A connected project's `checkpoint`: send what the hub holds for later - memory and shared
+    resources. Returns (sent, messages); (False, []) when there is nothing to send or the folder is
+    not a project connected to this hub. Memory is copied only for a project that already syncs,
+    so this never starts syncing one."""
+    hub_root = Path(hub_root)
+    here = _norm(repo_root(project_root))
+    slug = next((s for s, p in connected_projects(hub_root, host).items()
+                 if s != HUB_SLUG and _norm(repo_root(p)) == here), None)
+    if not slug or not git_publish.is_repo(hub_root):
+        return False, []
+    messages = []
+    if (hub_root / STORE / slug).is_dir():
+        messages += run_sync(hub_root, host, claude, {slug: memory_folder(project_root, claude)},
+                             pull=False, push=False)
+    if (hub_root / RESOURCES).is_dir():
+        commit_store(hub_root, RESOURCES, 'shared resources')
+    if not something_to_send(hub_root, (STORE, RESOURCES)):
+        return False, messages
+    sent = publish_store(hub_root, host)
+    return not any(m.startswith(('[NOT-PUSHED]', '[PULL-BLOCKED]')) for m in sent), messages + sent
 
 
 def publish_store(hub_root, host):
@@ -580,7 +638,12 @@ def publish_store(hub_root, host):
 
     result = git_publish.publish(hub_root, message=f'memory sync ({host})', paths=[STORE],
                                  reconcile=again)
-    return messages + ([] if result.ok else [f'[NOT-PUSHED] {result}'])
+    if result.ok:
+        return messages
+    if result.kind == 'no-write-access':  # git_publish's advice is for the toolkit repo
+        return messages + ['[NOT-PUSHED] no write access to the hub\'s remote (HTTP 403). The commit '
+                           'is kept on this machine; the next sync retries.']
+    return messages + [f'[NOT-PUSHED] {result}']
 
 
 # ---------------------------------------------------------------------------------------------

@@ -77,7 +77,9 @@ this mechanism works and how it relates to other mechanisms.
      is always safe if a further edit lands dirty afterward — e.g. correcting this same Work Log
      entry once more — no separate verify-clean loop to operationalize by hand; just run it again.
 3. Confirm to the user in one line: `Checkpoint: <short sha> pushed` (or `committed, no remote` /
-   `failed: <reason>`).
+   `failed: <reason>`). The script also sends any memory and shared resources waiting in the hub, so
+   no hub session is needed for that: on `[HUB-PUSHED]` add `| memory and shared resources sent`; on
+   `[HUB-BLOCKED]` add `| memory/shared resources not sent: <reason>`.
 4. **Suggest archiving when the file has grown** (resource conservation): the whole of
    `project_progress.md` is read into context each session, so a long Work Log is a recurring
    token cost for history you're no longer actively using. If the file is past
