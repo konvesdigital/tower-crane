@@ -300,7 +300,8 @@ def test_hook(tmp):
     git(one.hub, 'remote', 'set-url', 'origin', str(bare))
     hook.keep_notices(one.hub, '_hub', ['[NOT-PUSHED] left over from a killed session'])
     out = run('UserPromptSubmit', session_id='s9', prompt='hello')
-    check('first message: drops a push notice this sync has resolved', out is None, out)
+    check('first message: drops a push notice this sync has resolved',
+          'killed session' not in out['systemMessage'], out)
     other = Path(tmp) / 'elsewhere'
     other.mkdir()
     check('unconnected folder does nothing', hook.handle(
@@ -349,8 +350,9 @@ def test_quick_resume(tmp):
     other_machine_saves('first')
     run('SessionStart', source='startup')
     check('start: does not ask GitHub', not (folder / 'alpha.md').exists())
-    check('quick resume: nothing pulled', run('UserPromptSubmit', session_id='s1',
-          prompt='Quick resume.') is None and not (folder / 'alpha.md').exists())
+    out = run('UserPromptSubmit', session_id='s1', prompt='Quick resume.')
+    check('quick resume: nothing pulled', 'not checked' in out['systemMessage']
+          and not (folder / 'alpha.md').exists(), out)
     check('quick resume: stays skipped for the session',
           run('UserPromptSubmit', session_id='s1', prompt='go on') is None
           and not (folder / 'alpha.md').exists())
@@ -408,6 +410,70 @@ def test_checkpoint_from_project(tmp):
           ms.save_from_project(one.hub, 'ONE', one.claude, Path(tmp)) == (False, []))
 
 
+CATALOG = ('| Name | Kind | File | Category | Tier | Description | Added | Status |\n'
+           '|---|---|---|---|---|---|---|---|\n')
+
+
+def test_messages(tmp):
+    bare, one, two = make_pair(tmp)
+    project = Path(tmp) / 'proj'
+    (project / '.claude' / 'skills' / 'seo').mkdir(parents=True)
+    (project / '.claude' / 'skills' / 'seo' / 'SKILL.md').write_text(
+        '---\nname: seo\ncategory: SEO\n---\nread shared_resources/used.md\n', encoding='utf-8')
+    (two.hub / 'consumers').mkdir()
+    (two.hub / 'consumers' / 'proj.md').write_text(
+        f'```yaml\nname: P\nhosts:\n  TWO:\n    path: {project.as_posix()}\n```\n', encoding='utf-8')
+    folder = ms.memory_folder(project, two.claude)
+
+    def run(kind, **kw):
+        out = hook.handle(dict(hook_event_name=kind, cwd=str(project), **kw), two.hub, 'TWO',
+                          two.claude)
+        return (out or {}).get('systemMessage', ''), str((out or {}).get('hookSpecificOutput', ''))
+
+    def publish_resources(rows, files):
+        git(one.hub, 'pull', '-q')
+        (one.hub / 'shared_resources').mkdir(exist_ok=True)
+        for name, text in files.items():
+            (one.hub / 'shared_resources' / name).write_text(text, encoding='utf-8')
+        (one.hub / 'shared_resources' / 'CATALOG.md').write_text(CATALOG + ''.join(
+            f'| {n} | reference | `{f}` | {c} |  | d | 2026-01-01 |  |\n' for n, f, c in rows),
+            encoding='utf-8')
+        git(one.hub, 'add', 'shared_resources')
+        git(one.hub, 'commit', '-qm', 'resources')
+        git(one.hub, 'push', '-q')
+
+    publish_resources([('Used', 'used.md', '')], {'used.md': 'v1'})
+    git(two.hub, 'pull', '-q')
+    run('SessionStart', source='startup')
+    said, _ = run('UserPromptSubmit', session_id='a', prompt='hello')
+    check('message: up to date', 'up to date' in said, said)
+    publish_resources([('Used', 'used.md', ''), ('Ranking', 'rank.md', 'SEO'),
+                       ('Git Tips', 'tips.md', '')],
+                      {'used.md': 'v2', 'rank.md': 'r', 'tips.md': 't'})
+    said, context = run('UserPromptSubmit', session_id='b', prompt='hello')
+    check('message: resources by how they matter here', 'in use here: Used' in said
+          and 'ready to use here: Ranking' in said and 'you can adopt (say "shared resources"): Git Tips'
+          in said and 'up to date' not in said and 'rank.md' in context, said)
+    said, _ = run('UserPromptSubmit', session_id='c', prompt='hello')
+    check('message: news told once', 'up to date' in said, said)
+
+    note = folder / 'gamma.md'
+    note.write_text(NOTE.format('gamma', 'g'), encoding='utf-8')
+    run('FileChanged', file_path=str(note), event='add')
+    said, _ = run('UserPromptSubmit', session_id='c', prompt='go on')
+    check('message: send confirmed at the next message', 'Sent to your other machines: gamma' in said,
+          said)
+    check('message: confirmed once', run('UserPromptSubmit', session_id='c', prompt='go on')[0] == '')
+    git(two.hub, 'remote', 'set-url', 'origin', str(Path(tmp) / 'missing.git'))
+    note.write_text(NOTE.format('gamma', 'offline'), encoding='utf-8')
+    run('FileChanged', file_path=str(note), event='change')
+    said, _ = run('UserPromptSubmit', session_id='c', prompt='go on')
+    check('message: not called sent while offline', 'Sent to' not in said and 'NOT-PUSHED' in said, said)
+    git(two.hub, 'remote', 'set-url', 'origin', str(bare))
+    said, _ = run('UserPromptSubmit', session_id='d', prompt='hello')
+    check('message: sent once back online', 'Sent to your other machines: gamma' in said, said)
+
+
 def test_folder_name():
     check('folder name', ms.folder_name('C:\\Users\\x\\My Docs\\tower_crane')
           == 'C--Users-x-My-Docs-tower-crane')
@@ -420,7 +486,8 @@ def main():
                  test_git_clash_and_offline, test_push_race,
                  test_dry_run_and_adopt, test_hook, test_lock,
                  test_quick_resume,
-                 test_checkpoint_from_project):
+                 test_checkpoint_from_project,
+                 test_messages):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             test(tmp)
     print(f'\n{len(FAILS)} failure(s)')

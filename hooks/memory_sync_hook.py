@@ -5,8 +5,10 @@ project only. One script for four events:
 
   SessionStart      sync with what is on this machine (no network), name the memory folder for
                     FileChanged to watch, show waiting notices
-  UserPromptSubmit  first message, and any message that is just `resume`: unless it is `quick resume`, which says this machine is
-                    current, pull and push, and give Claude the notes that arrived
+  UserPromptSubmit  first message, and any message that is just `resume`: pull and push, say what
+                    was sent and received, and give Claude what arrived. Skipped when the first
+                    message is `quick resume`, which says this machine is current. Later messages
+                    only confirm what has been sent since, without the network
   FileChanged       sync and push; prints nothing (Claude Code does not keep such a message)
   PostToolUse       (Write|Edit) say that a memory was saved or updated
 
@@ -27,10 +29,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 import config_lib  # noqa: E402
 import memory_sync as ms  # noqa: E402
+import registry_lib  # noqa: E402
+import shared_resource_news as resources  # noqa: E402
 
 # Messages the user should see; the rest describe ordinary copying.
 NOTICE_TAGS = ('[CONFLICT]', '[KEPT]', '[HELD]', '[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]',
                '[INDEX-FULL]', '[DUPLICATE]', '[FAILED]')
+CARRIED = re.compile(r'\[(TO HUB|FROM HUB|DELETED|REMOVED)\] [^/]+/(\S+?)\.md')
 TRANSIENT_TAGS = ('[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]')
 INSTRUCTION = 'Create and update memory files with the Write and Edit tools.'
 LOG_LIMIT = 100 * 1024
@@ -121,7 +126,7 @@ def arrived(folder, slug, messages):
     before they arrived."""
     parts = []
     for message in messages:
-        m = re.match(rf'\[(FROM HUB|DELETED)\] {re.escape(slug)}/(\S+\.md)', message)
+        m = re.match(rf'\[(FROM HUB|REMOVED)\] {re.escape(slug)}/(\S+\.md)', message)
         if not m or m.group(2) == ms.INDEX:
             continue
         path = Path(folder) / m.group(2)
@@ -140,6 +145,80 @@ def arrived(folder, slug, messages):
     return text
 
 
+def record_carried(hub_root, slug, messages):
+    """Keep what a sync moved until it has been reported."""
+    lines = [m for m in messages if CARRIED.match(m) and f'/{ms.INDEX}' not in m]
+    if lines:
+        path = state_file(hub_root, f'carried-{slug}.txt')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'a', encoding='utf-8', errors='replace') as f:
+            f.write(''.join(line + '\n' for line in lines))
+
+
+def report_carried(hub_root, slug):
+    """(lines for the user, the received messages). What has not reached origin yet stays on
+    record and is not reported as sent."""
+    path = state_file(hub_root, f'carried-{slug}.txt')
+    try:
+        kept = list(dict.fromkeys(path.read_text(encoding='utf-8', errors='replace').splitlines()))
+    except OSError:
+        return [], []
+    sent, received, waiting = {}, {}, []
+    on_origin = (ms.git_publish.has_origin(hub_root)
+                 and not ms.something_to_send(hub_root))
+    for line in kept:
+        tag, name = CARRIED.match(line).groups()
+        if tag in ('FROM HUB', 'REMOVED'):
+            received[line] = name if tag == 'FROM HUB' else f'{name} (deleted)'
+        elif on_origin:
+            sent[line] = name if tag == 'TO HUB' else f'{name} (deletion)'
+        else:
+            waiting.append(line)
+    path.unlink()
+    record_carried(hub_root, slug, waiting)
+    lines = []
+    if received:
+        lines.append('Received memories from your other machines: '
+                     + ', '.join(dict.fromkeys(received.values())))
+    if sent:
+        lines.append('Sent to your other machines: ' + ', '.join(dict.fromkeys(sent.values())))
+    return lines, list(received)
+
+
+def seen_file(hub_root, slug):
+    return state_file(hub_root, f'seen-{slug}')
+
+
+def mark_seen(hub_root, slug):
+    path = seen_file(hub_root, slug)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(resources.head(hub_root), encoding='utf-8')
+
+
+def resource_news(hub_root, slug, project):
+    """(lines for the user, text for Claude) about shared resources changed since this project
+    last heard."""
+    try:
+        since = seen_file(hub_root, slug).read_text(encoding='utf-8').strip()
+    except OSError:
+        since = ''
+    registry = Path(hub_root) / 'consumers' / f'{slug}.md'
+    consumer = registry_lib.parse_registry(registry) if registry.is_file() else None
+    followed = [c['name'] for c in consumer['private_categories']] if consumer else []
+    found = resources.news(hub_root, project, followed, since)
+    mark_seen(hub_root, slug)
+    labels = {'updated': 'Updated shared resources in use here',
+              'added': 'New shared resources, ready to use here',
+              'offered': 'New shared resources you can adopt (say "shared resources")'}
+    lines = [f'{label}: ' + ', '.join(n for n, _, w in found if w == what)
+             for what, label in labels.items() if any(w == what for _, _, w in found)]
+    if not lines:
+        return [], ''
+    context = ('Shared resources changed in the hub since this project last checked:\n'
+               + '\n'.join(f'- {n} (shared_resources/{f}): {w}' for n, f, w in found))
+    return lines, context
+
+
 def sync(hub_root, host, claude, slug, folder, label, **network):
     started = time.time()
     folder.mkdir(parents=True, exist_ok=True)
@@ -148,7 +227,17 @@ def sync(hub_root, host, claude, slug, folder, label, **network):
     except Exception as e:  # noqa: BLE001 - the session still needs its watch list
         messages = [f'[FAILED] {slug}: {type(e).__name__}: {e}']
     log(hub_root, f'{label} {slug} {time.time() - started:.1f}s {" | ".join(messages)}')
+    record_carried(hub_root, slug, messages)
     return messages
+
+
+def reply(kind, lines, context):
+    out = {}
+    if lines:
+        out['systemMessage'] = 'Tower Crane:\n' + '\n'.join(lines)
+    if context:
+        out['hookSpecificOutput'] = dict(hookEventName=kind, additionalContext=context)
+    return out or None
 
 
 def handle(event, hub_root, host, claude):
@@ -173,23 +262,31 @@ def handle(event, hub_root, host, claude):
     if kind == 'UserPromptSubmit':
         first = first_message(hub_root, event.get('session_id'))
         if not first and said(event.get('prompt')) != 'resume':  # `resume` always syncs
-            return None
+            lines, received = report_carried(hub_root, slug)
+            lines += take_notices(hub_root, slug)
+            return reply(kind, lines, arrived(folder, slug, received))
         if is_quick_resume(event.get('prompt')):
             log(hub_root, f'{kind} {slug} quick resume: GitHub not asked')
-            return None
+            return reply(kind, ['Memory and shared resources: not checked against your other '
+                                'machines (quick resume).'], '')
         messages = sync(hub_root, host, claude, slug, folder, kind)
         waiting = take_notices(hub_root, slug)
         if not any(m.startswith(TRANSIENT_TAGS) for m in messages):  # this sync got through
             waiting = [m for m in waiting if not m.startswith(TRANSIENT_TAGS)]
         notices = list(dict.fromkeys(
             waiting + [m for m in messages if m.startswith(NOTICE_TAGS)]))
-        out = {}
-        if notices:
-            out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices)
-        context = arrived(folder, slug, messages)
-        if context:
-            out['hookSpecificOutput'] = dict(hookEventName=kind, additionalContext=context)
-        return out or None
+        lines, received = report_carried(hub_root, slug)
+        resource_lines, resource_context = resource_news(hub_root, slug, project)
+        lines += resource_lines
+        if any(m.startswith('[OFFLINE]') for m in notices):
+            notices.append('Your other machines were not checked. Type `resume` to try again.')
+        elif any(m.startswith('[PULL-BLOCKED]') for m in notices):
+            notices.append('Open a session in the hub to fix this.')
+        elif not received and not resource_lines and ms.git_publish.has_origin(hub_root):
+            if not any(m.startswith('[NOT-PUSHED]') for m in notices):
+                lines.append('Memory and shared resources are up to date with your other machines.')
+        context = '\n\n'.join(filter(None, [arrived(folder, slug, received), resource_context]))
+        return reply(kind, lines + notices, context)
 
     if kind == 'FileChanged':
         # After deleting a note Claude edits MEMORY.md; syncing now would change it under that
@@ -207,6 +304,8 @@ def handle(event, hub_root, host, claude):
     # A reopened or cleared session gets a first message again; compacting does not.
     if event.get('source') != 'compact' and event.get('session_id'):
         marker_file(hub_root, event['session_id']).unlink(missing_ok=True)
+    if not seen_file(hub_root, slug).is_file():
+        mark_seen(hub_root, slug)
     messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("source")}',
                     pull=False, push=False)
     waiting = take_notices(hub_root, slug)
@@ -234,10 +333,10 @@ def main():
     try:
         event = json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace'))
         # stdout carries the hook's JSON; a notice printed by shared code would spoil it.
-        with contextlib.redirect_stdout(io.StringIO()) as said:
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
             host = config_lib.get_shared_config(toolkit)['host_id']
             out = handle(event, toolkit.parent, host, ms.claude_dir())
-        notice = said.getvalue().strip()
+        notice = printed.getvalue().strip()
         if notice and event.get('hook_event_name') != 'FileChanged':
             out = dict(out or {})
             out['systemMessage'] = '\n'.join(filter(None, [notice, out.get('systemMessage')]))

@@ -245,7 +245,8 @@ def plan_sync(base, local, hub, host, slug, local_time, hub_time, elsewhere=None
                 else:
                     new_local.pop(name, None)
                     new_hub.pop(name, None)
-                    messages.append(f'[DELETED] {slug}/{name}')
+                    # DELETED: removed here, passed to the hub. REMOVED: the reverse.
+                    messages.append(f'[{"DELETED" if gone_here else "REMOVED"}] {slug}/{name}')
                 continue
 
         # The stamp the hub already holds wins; a rewrite that dropped it gets it back.
