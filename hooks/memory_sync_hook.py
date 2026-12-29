@@ -39,6 +39,8 @@ NOTICE_TAGS = ('[CONFLICT]', '[KEPT]', '[HELD]', '[NOT-PUSHED]', '[PULL-BLOCKED]
                '[INDEX-FULL]', '[DUPLICATE]', '[FAILED]', '[SHARED-CONFLICT]',
                '[SHARED-RESTORED]')
 CARRIED = re.compile(r'\[(TO HUB|FROM HUB|DELETED|REMOVED)\] [^/]+/(\S+?)\.md')
+# A project's first shared resources. Often copied at session start, so it waits like the above.
+ARRIVED = re.compile(r'\[SHARED-ARRIVED\] [^:]+: (.+)')
 TRANSIENT_TAGS = ('[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]')
 INSTRUCTION = 'Create and update memory files with the Write and Edit tools.'
 LOG_LIMIT = 100 * 1024
@@ -148,9 +150,28 @@ def arrived(folder, slug, messages):
     return text
 
 
+def arrival_note(folder):
+    """What to tell Claude about a project's first shared resources: its memory index may have been
+    loaded before their lines were written."""
+    index = Path(folder) / ms.INDEX
+    if not index.is_file():
+        return ''
+    lines = [line for key, line in ms.index_items(ms.read_text(index))
+             if key[0] == 'entry' and shared_copy.is_copy(key[1])]
+    if not lines:
+        return ''
+    text = ("These shared resources were just added to this project's memory. Your memory index "
+            f'may have been loaded before they were. Files are in {folder}:\n' + '\n'.join(lines))
+    if len(text) > CONTEXT_LIMIT:
+        text = ("Shared resources were just added to this project's memory. Your memory index may "
+                f'have been loaded before they were. Read {index} again to see them.')
+    return text
+
+
 def record_carried(hub_root, slug, messages):
     """Keep what a sync moved until it has been reported."""
-    lines = [m for m in messages if CARRIED.match(m) and f'/{ms.INDEX}' not in m]
+    lines = [m for m in messages
+             if ARRIVED.match(m) or (CARRIED.match(m) and f'/{ms.INDEX}' not in m)]
     if lines:
         path = state_file(hub_root, f'carried-{slug}.txt')
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,17 +180,21 @@ def record_carried(hub_root, slug, messages):
 
 
 def report_carried(hub_root, slug):
-    """(lines for the user, the received messages). What has not reached origin yet stays on
-    record and is not reported as sent."""
+    """(lines for the user, the received messages, whether first shared resources are among
+    them). What has not reached origin yet stays on record and is not reported as sent."""
     path = state_file(hub_root, f'carried-{slug}.txt')
     try:
         kept = list(dict.fromkeys(path.read_text(encoding='utf-8', errors='replace').splitlines()))
     except OSError:
-        return [], []
-    sent, received, waiting = {}, {}, []
+        return [], [], False
+    sent, received, waiting, lines = {}, {}, [], []
     on_origin = (ms.git_publish.has_origin(hub_root)
                  and not ms.something_to_send(hub_root))
     for line in kept:
+        first = ARRIVED.match(line)
+        if first:
+            lines.append(first.group(1))
+            continue
         tag, name = CARRIED.match(line).groups()
         if tag in ('FROM HUB', 'REMOVED'):
             received[line] = name if tag == 'FROM HUB' else f'{name} (deleted)'
@@ -179,13 +204,13 @@ def report_carried(hub_root, slug):
             waiting.append(line)
     path.unlink()
     record_carried(hub_root, slug, waiting)
-    lines = []
+    first_arrival = bool(lines)
     if received:
         lines.append('Received memories from your other machines: '
                      + ', '.join(dict.fromkeys(received.values())))
     if sent:
         lines.append('Sent to GitHub: ' + ', '.join(dict.fromkeys(sent.values())))
-    return lines, list(received)
+    return lines, list(received), first_arrival
 
 
 def seen_file(hub_root, slug):
@@ -279,9 +304,11 @@ def handle(event, hub_root, host, claude):
     if kind == 'UserPromptSubmit':
         first = first_message(hub_root, event.get('session_id'))
         if not first and said(event.get('prompt')) != 'resume':  # `resume` always syncs
-            lines, received = report_carried(hub_root, slug)
+            lines, received, new_here = report_carried(hub_root, slug)
             lines += take_notices(hub_root, slug)
-            context = '\n\n'.join(filter(None, [arrived(folder, slug, received), to_redo(lines)]))
+            context = '\n\n'.join(filter(None, [arrived(folder, slug, received),
+                                                 arrival_note(folder) if new_here else '',
+                                                 to_redo(lines)]))
             return reply(kind, lines, context)
         if is_quick_resume(event.get('prompt')):
             log(hub_root, f'{kind} {slug} quick resume: GitHub not asked')
@@ -292,15 +319,16 @@ def handle(event, hub_root, host, claude):
             waiting = [m for m in waiting if not m.startswith(TRANSIENT_TAGS)]
         notices = list(dict.fromkeys(
             waiting + [m for m in messages if m.startswith(NOTICE_TAGS)]))
-        lines, received = report_carried(hub_root, slug)
+        lines, received, new_here = report_carried(hub_root, slug)
         resource_lines, resource_context = resource_news(hub_root, slug, project)
         lines += resource_lines
         if any(m.startswith('[OFFLINE]') for m in notices):
             notices.append('GitHub was not checked. Type `resume` to try again.')
         elif any(m.startswith('[PULL-BLOCKED]') for m in notices):
             notices.append('Open a session in the hub to fix this.')
-        context = '\n\n'.join(filter(None, [arrived(folder, slug, received), resource_context,
-                                             to_redo(notices)]))
+        context = '\n\n'.join(filter(None, [arrived(folder, slug, received),
+                                             arrival_note(folder) if new_here else '',
+                                             resource_context, to_redo(notices)]))
         return reply(kind, lines + notices, context)
 
     if kind == 'FileChanged':
@@ -353,6 +381,8 @@ def main():
     os.environ.setdefault('GIT_HTTP_LOW_SPEED_LIMIT', '1000')
     os.environ.setdefault('GIT_HTTP_LOW_SPEED_TIME', '10')
     toolkit = Path(__file__).resolve().parent.parent
+    if not (toolkit / 'config.local.json').is_file():  # not set up, or uninstalled
+        return 0
     try:
         event = json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace'))
         # stdout carries the hook's JSON; a notice printed by shared code would spoil it.

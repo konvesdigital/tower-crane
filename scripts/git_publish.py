@@ -189,12 +189,14 @@ def ahead_behind(repo, branch, remote='origin'):
 
 
 def _addable(repo, paths):
-    """Paths `git add` can safely be pointed at: `git add --` stages NOTHING if any one pathspec
-    matches nothing, so union what git tracks with what exists on disk (a tracked-but-deleted
-    path still stages its deletion)."""
+    """Paths `git add` and `git commit --only` can safely be pointed at. Either stops on a pathspec
+    that matches no file, a folder left empty included, so union what git tracks with the paths
+    holding a file git would add (a tracked-but-deleted path still stages its deletion)."""
     tracked = _git(repo, ['ls-files', '--'] + paths).stdout.splitlines()
-    on_disk = [p for p in paths if (Path(repo) / p).exists()]
-    return sorted(set(tracked) | set(on_disk))
+    new = _git(repo, ['ls-files', '-z', '--others', '--exclude-standard', '--'] + paths
+               ).stdout.split('\0')
+    holding = [p for p in paths if any(include_matches(f, normalize_include(p)) for f in new if f)]
+    return sorted(set(tracked) | set(holding))
 
 
 def _push(repo, branch, remote='origin'):

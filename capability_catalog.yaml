@@ -131,6 +131,7 @@ nodes:
     context: hub
     description: >-
       Reverses setup_machine for this whole machine: disconnects every consumer connected here,
+      sends memory a last time and removes the shared-resource copies and the "every project" file,
       clears this machine's own config.local.json/self-use state, and removes the origin remote
       from both repos, so a later setup_machine run here starts genuinely clean. Like "Safely
       Remove Hardware": makes the folders safe to delete but never deletes them or any of your work.
@@ -172,7 +173,9 @@ nodes:
       and proposes identity from git config and the outer remote. The complete
       `config.local.json` is shown for your go-ahead before it is written. After that it adds the
       routine-command Bash allowlist, turns on the default self-use tools, runs `relocate` and the
-      golden suite, and registers this host in any shared-resources entries. Needs the hub under
+      golden suite, and registers this host in any shared-resources entries. Last, it turns on
+      memory and shared-resource sync after saying what will sync and previewing the first one
+      (`"memory_sync": false` in `config.local.json` turns it off). Needs the hub under
       your home directory; runs once per machine, and `remove / uninstall` is its reverse.
     themes: []
 

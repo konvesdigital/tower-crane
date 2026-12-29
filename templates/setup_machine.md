@@ -200,6 +200,7 @@ auto-mode permission classifier. Safe to re-run any time; nothing to confirm wit
 (`hub_commands`, `capability_relationships`) for this machine. Nothing to confirm first (local,
 gitignored, reversible with `--disable <tool>`). Then run `<python_launcher> toolkit/scripts/self_hooks.py
 --list` and offer the user whichever remaining tools show `[off]`, enabling only the ones they pick.
+Leave `memory_sync_hook` out of that offer: Step 8b turns it on.
 
 ## Step 8 — Regenerate and verify
 `toolkit/scripts/relocate.py` and `toolkit/scripts/check_tower_crane.py` are cross-platform Python —
@@ -214,6 +215,25 @@ the `"register host"` procedure now (`agents_continuity.md`) — a brand-new mac
 visibility into which catalog entries it could register a local path for until something happens to
 adopt one and hit the lazy per-project `[HOST-GAP]` check. Skip silently if the catalog doesn't
 exist yet or every entry is already `Archived`/`insight`.
+
+## Step 8b — Turn on memory and shared-resource sync
+Sync is on by default. Take these in order.
+
+1. Run `<python_launcher> toolkit/scripts/memory_sync.py --project _hub --dry-run`. It writes
+   nothing.
+2. Tell the user, in one message:
+   - **What syncs:** Claude's memory for this hub and for each connected project that has the sync
+     hook, and the shared resources those projects follow. It travels through the hub's private
+     remote (`identity.git_remote`) to their other machines. With no remote it stays on this machine.
+   - **What stays:** anything pushed remains in that repo's git history, even after it is deleted.
+     The remote should be private.
+   - **What the first sync will do:** summarize step 1's lines in plain words (notes that will be
+     sent, notes that will arrive, anything held or in conflict). With no such lines, say there is
+     nothing to sync yet.
+   - **How to turn it off:** `"memory_sync": false` in `toolkit\config.local.json`.
+3. Run `<python_launcher> toolkit/scripts/self_hooks.py --enable memory_sync_hook`, then tell the
+   user it starts with their next session here. If the user has asked for it to be off, write
+   `"memory_sync": false` into `config.local.json` instead.
 
 ## Step 9 — Finish
 Confirm to the user: `config.local.json` is filled and validated. This machine is ready to

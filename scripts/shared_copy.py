@@ -164,6 +164,12 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
         new_base[name] = text
         lines.append(f'- [{title}]({name}) - {description}')
 
+    added = sum(m.startswith('[SHARED-ADDED]') for m in messages)
+    if added and not base:  # the first copies this project has had on this machine
+        names = sorted({found[file][1] for file in wanted.values()})
+        messages.append(f'[SHARED-ARRIVED] {slug}: {added} shared resource'
+                        f'{"" if added == 1 else "s"} added to this project ({", ".join(names)}).')
+
     for name in sorted(set(have) - set(wanted)):
         if not _same(body_of(have[name]), base.get(name)):
             keep(name, have[name])
@@ -236,6 +242,22 @@ def write_rules(hub_root, claude, dry_run=False):
         written[str(path)] = text
         ms.write_text(record, json.dumps(written))
     return messages
+
+
+def remove_rules(hub_root, claude):
+    """Delete the "every project" file this hub wrote. One edited since, or not written from here,
+    is left in place. Returns messages."""
+    hub_root, path = Path(hub_root), Path(claude) / 'rules' / RULES_FILE
+    if not path.is_file():
+        return []
+    record = hub_root / ms.STORE / '.state' / 'rules.json'
+    written = json.loads(record.read_text(encoding='utf-8')) if record.is_file() else {}
+    if ms.read_text(path) != written.get(str(path)):
+        return [f'[KEPT] {path}: edited since Tower Crane wrote it, or written by another hub. It '
+                'still loads in every project; delete it by hand if you do not want it.']
+    path.unlink()
+    record.unlink()
+    return [f'[SHARED-REMOVED] {path}']
 
 
 def followed_categories(hub_root, slug):

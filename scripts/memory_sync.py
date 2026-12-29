@@ -742,6 +742,26 @@ def disconnect_project(hub_root, host, claude, slug, project_path, sync=True):
     return messages
 
 
+def uninstall(hub_root, host, claude, sync=True):
+    """For `uninstall`, after the projects are disconnected and while the hub's remote is still
+    set: send the hub's own memory a last time, forget what was synced, and remove the "every
+    project" file. Memory folders stay. Returns messages."""
+    import shared_copy  # imports this module
+    hub_root = Path(hub_root)
+    store = hub_root / STORE
+    if not store.is_dir():  # never synced here
+        return []
+    folder = memory_folder(hub_root, claude)
+    messages = []
+    if sync and (store / HUB_SLUG).is_dir() and folder.is_dir():
+        messages += run_sync(hub_root, host, claude, {HUB_SLUG: folder})
+    with lock(store):
+        if folder.is_dir():
+            messages += release_project(hub_root, HUB_SLUG, folder)
+        messages += shared_copy.remove_rules(hub_root, claude)
+    return messages
+
+
 def something_to_send(hub_root, folders=(STORE,)):
     """Uncommitted files in `folders`, or a commit origin did not have when last fetched."""
     if not git_publish.is_repo(hub_root):

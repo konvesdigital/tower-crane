@@ -156,6 +156,18 @@ def test_scope_and_deleted(tmp):
     check('deletion committed', r.status == 'committed-pushed', r)
 
 
+def test_empty_folder(tmp):
+    bare, work = make_pair(tmp)
+    (work / 'kept').mkdir()
+    (work / 'kept' / 'new.txt').write_text('n')
+    (work / 'emptied' / 'sub').mkdir(parents=True)
+    (work / 'b.txt').write_text('b')
+    r = gp.publish(work, message='add b', paths=['b.txt', 'emptied', 'kept'])
+    check('a folder with no files does not fail the commit', r.status == 'committed-pushed', r)
+    check('the rest is committed', git(work, 'status', '--porcelain').stdout == '',
+          git(work, 'status', '--porcelain').stdout)
+
+
 def test_commit_scoped_wrapper(tmp):
     import config_lib
     bare, work = make_pair(tmp)
@@ -239,7 +251,7 @@ def test_check_unpushed(tmp):
 def main():
     test_classifier()
     for fn in (test_basic, test_stranded_retry, test_check_readonly, test_behind_and_diverged,
-               test_gate, test_no_remote, test_scope_and_deleted, test_commit_scoped_wrapper, test_fork_branch, test_check_unpushed):
+               test_gate, test_no_remote, test_scope_and_deleted, test_empty_folder, test_commit_scoped_wrapper, test_fork_branch, test_check_unpushed):
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 fn(tmp)

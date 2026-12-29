@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import get_shared_config, commit_hub_changes
+import memory_sync
 import registry_lib
 from disconnect_consumer import disconnect_host
 
@@ -100,6 +101,21 @@ def _print_consumer_summary(slug, host_result):
     print(f"  committed to this consumer's own repo: {commit_label}")
     if local['left_uncommitted']:
         print(f"  left uncommitted: {', '.join(local['left_uncommitted'])}")
+
+
+def _end_sync(config):
+    """The last memory sync and the removal of what it put outside the hub. A failure is reported
+    and does not stop the uninstall."""
+    try:
+        messages = memory_sync.uninstall(PROJECT_ROOT, config['host_id'], memory_sync.claude_dir(),
+                                         sync=memory_sync.switched_on(config))
+    except (OSError, ValueError, KeyError, RuntimeError) as e:
+        messages = [f'[FAILED] memory sync: {type(e).__name__}: {e}']
+    if messages:
+        print("Memory and shared resources:")
+        for line in messages:
+            print(f"  {line}")
+        print()
 
 
 def _remove_origin(repo_path):
@@ -222,6 +238,8 @@ def main():
     else:
         print("No consumers are connected on this machine.")
     print()
+
+    _end_sync(config)
 
     # Mirrors disconnect_consumer.py's own main(): disconnect_host() only edits consumers/<slug>.md
     # in memory/on disk - committing (and pushing, while 'origin' is still attached) that edit into

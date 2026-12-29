@@ -492,6 +492,64 @@ def test_messages(tmp):
     check('message: sent once back online', 'Sent to GitHub: gamma' in said, said)
 
 
+def test_first_arrival(tmp):
+    bare, one, two = make_pair(tmp)
+    project = Path(tmp) / 'proj'
+    project.mkdir()
+    (two.hub / 'consumers').mkdir()
+    (two.hub / 'consumers' / 'proj.md').write_text(
+        f'```yaml\nname: P\nhosts:\n  TWO:\n    path: {project.as_posix()}\n'
+        'private_categories:\n  - category: SEO\n```\n', encoding='utf-8')
+    (two.hub / 'shared_resources').mkdir()
+    (two.hub / 'shared_resources' / 'rank.md').write_text('r\n', encoding='utf-8')
+    (two.hub / 'shared_resources' / 'CATALOG.md').write_text(
+        CATALOG + '| Ranking | reference | `rank.md` | SEO |  | d | 2026-01-01 |  |\n',
+        encoding='utf-8')
+
+    def run(kind, **kw):
+        out = hook.handle(dict(hook_event_name=kind, cwd=str(project), **kw), two.hub, 'TWO',
+                          two.claude)
+        context.append((out or {}).get('hookSpecificOutput', {}).get('additionalContext', ''))
+        return (out or {}).get('systemMessage', '')
+
+    context = []
+    line = '1 shared resource added to this project (SEO).'
+    check('arrival: not said at session start', line not in run('SessionStart', source='startup'))
+    said = run('UserPromptSubmit', session_id='a', prompt='hello')
+    check('arrival: said at the first message', line in said, said)
+    check('arrival: Claude given the index line',
+          '- [Ranking](tc_shared_rank.md) - d' in context[-1], context[-1])
+    said = run('UserPromptSubmit', session_id='b', prompt='hello')
+    check('arrival: said once', 'added to this project' not in said, said)
+    check('arrival: note given once', 'just added' not in context[-1], context[-1])
+
+
+def test_uninstall(tmp):
+    bare, one, two = make_pair(tmp)
+    (one.hub / 'shared_resources').mkdir()
+    (one.hub / 'shared_resources' / 'rank.md').write_text('r\n', encoding='utf-8')
+    (one.hub / 'shared_resources' / 'CATALOG.md').write_text(
+        CATALOG + '| Ranking | reference | `rank.md` | every project |  | d | 2026-01-01 |  |\n',
+        encoding='utf-8')
+    folder = ms.memory_folder(one.hub, one.claude)
+    folder.mkdir(parents=True)
+    (folder / 'early.md').write_text(NOTE.format('early', 'e'), encoding='utf-8')
+    ms.run_sync(one.hub, 'ONE', one.claude, {'_hub': folder})
+    rules = one.claude / 'rules' / 'tower_crane_every_project.md'
+    written = rules.read_text(encoding='utf-8')
+    (folder / 'late.md').write_text(NOTE.format('late', 'l'), encoding='utf-8')
+    ms.uninstall(one.hub, 'ONE', one.claude)
+    check('uninstall: last note sent', 'memory/_hub/late.md'
+          in git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout)
+    check('uninstall: every-project file removed', not rules.exists())
+    check('uninstall: memory stays', (folder / 'late.md').is_file())
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text(written + 'mine\n', encoding='utf-8')
+    messages = ms.uninstall(one.hub, 'ONE', one.claude, sync=False)
+    check('uninstall: an edited file is left and reported',
+          rules.exists() and any(m.startswith('[KEPT]') for m in messages), messages)
+
+
 def test_state_never_committed(tmp):
     bare, one, two = make_pair(tmp)
     folder = ms.memory_folder(one.hub, one.claude)
@@ -518,7 +576,7 @@ def main():
                  test_dry_run_and_adopt, test_hook, test_switched_off, test_lock,
                  test_quick_resume,
                  test_checkpoint_from_project,
-                 test_messages,
+                 test_messages, test_first_arrival, test_uninstall,
                  test_state_never_committed):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             test(tmp)
