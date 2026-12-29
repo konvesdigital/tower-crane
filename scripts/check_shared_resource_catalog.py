@@ -3,7 +3,7 @@
 check_shared_resource_catalog.py - internal-consistency checks for shared_resources\\CATALOG.md
 and shared_resources\\resource_relationships.yaml.
 
-Seven checks, all notify-only:
+Eight checks, all notify-only:
 
 1. File column - every CATALOG.md row's `File` cell must resolve to a real file in
    shared_resources\\, active or archived.
@@ -28,6 +28,9 @@ Seven checks, all notify-only:
    stubs read CATALOG.md directly, so the tag is how they learn which machines have an entry.
 
 7. Row shape - every CATALOG.md table row must start with `|` and have exactly 8 cells.
+
+8. One row per file - no two rows may name the same `File`. CATALOG.md is merged by keeping both
+   machines' rows, so one row edited on two machines shows up twice.
 
 Message format leads with the practical effect on what Claude will or won't do; the technical
 cause is included secondarily.
@@ -135,6 +138,17 @@ def check_file_column(rows):
                 'the file has been removed or renamed. Fix: repoint the file cell to a valid '
                 'filename, or restore the missing file.'))
     return results
+
+
+def check_duplicate_rows(rows):
+    """No two rows name the same File."""
+    names = {}
+    for row in rows:
+        names.setdefault(row['file'], []).append(row['name'])
+    return [('DUPLICATE', found[0],
+             f'CATALOG.md has {len(found)} rows for "{file}", so Claude may read the outdated one. '
+             'Fix: keep the correct row and delete the rest.')
+            for file, found in names.items() if len(found) > 1]
 
 
 def check_tier_consistency(rows, tiers_by_category):
@@ -390,22 +404,24 @@ def main():
     edge_fails = check_edges(edges, rows)  # already FAIL-only, see its own docstring/return shape
     path_fails = check_absolute_paths(rows)
     tag_fails = check_host_tags(rows)
+    duplicate_fails = check_duplicate_rows(rows)
 
     for message in row_fails:
         print(f"[!] {message}")
     for _, _, message in (file_fails + tier_mismatches + undeclared_identity + edge_fails
-                          + path_fails + tag_fails):
+                          + path_fails + tag_fails + duplicate_fails):
         print(f"[!] {message}")
 
     total = (len(file_fails) + len(tier_mismatches) + len(undeclared_identity) + len(edge_fails)
-             + len(path_fails) + len(tag_fails) + len(row_fails))
+             + len(path_fails) + len(tag_fails) + len(row_fails) + len(duplicate_fails))
     print()
     if total:
         print(f"=== {total} issue(s) found across {len(rows)} catalog row(s)/{len(edges)} edge(s): "
               f"{len(file_fails)} broken file reference(s), {len(tier_mismatches)} tier "
               f"mismatch(es), {len(undeclared_identity)} undeclared identity_eligible categor"
               f"y(ies), {len(edge_fails)} broken edge(s), {len(path_fails)} absolute path(s), "
-              f"{len(tag_fails)} host tag mismatch(es), {len(row_fails)} malformed row(s) "
+              f"{len(tag_fails)} host tag mismatch(es), {len(row_fails)} malformed row(s), "
+              f"{len(duplicate_fails)} duplicated file(s) "
               "(notify only, not a failure) ===")
     else:
         print(f"=== no catalog/graph inconsistencies found across {len(rows)} catalog row(s)/"

@@ -17,6 +17,10 @@ deleted on the other side. Without a record the run only adds and merges; it nev
 
 MEMORY.md is merged line by line, so no conflict markers reach the memory Claude reads.
 
+Shared resources travel with the sync. Their clashes are merged line by line; where both sides
+changed the same lines, GitHub's version stays and this machine's is kept in memory\\_conflicts\\.
+CATALOG.md keeps both sides' rows. While a merge or rebase is open in the hub, nothing is synced.
+
 Usage:
   <python_launcher> scripts\\memory_sync.py [--project SLUG] [--dry-run] [--no-git]
       [--confirm-deletions]
@@ -34,6 +38,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -47,6 +52,7 @@ STORE = 'memory'
 RESOURCES = 'shared_resources'
 INDEX = 'MEMORY.md'
 STAMP_KEYS = ('tc_saved_host', 'tc_saved_project')
+UNION_RULE = 'CATALOG.md merge=union\n'  # two machines adding rows keeps both
 INDEX_WARN_LINES, INDEX_WARN_BYTES = 180, 22 * 1024  # Claude Code loads 200 lines / 25KB
 LOCK_WAIT_SECONDS = 40  # shorter than any hook timeout
 
@@ -176,6 +182,22 @@ def merge_index(base, local, hub, local_newer, held, notes_local, notes_hub):
             out_l.append(line)
             out_h.append(line)
     return tuple(''.join(x + '\n' for x in out) for out in (out_l, out_h))
+
+
+def split_copies(files):
+    """(this project's memory, {name: text} of shared copies, the copies' MEMORY.md lines).
+    Copies come from shared_resources\\ on each machine, so they are never synced as memory."""
+    import shared_copy  # imports this module
+    own = {n: t for n, t in files.items() if not shared_copy.is_copy(n)}
+    copies = {n: t for n, t in files.items() if shared_copy.is_copy(n)}
+    lines = []
+    if INDEX in own:
+        keep = []
+        for key, line in index_items(own[INDEX]):
+            (lines if key[0] == 'entry' and shared_copy.is_copy(key[1]) else keep).append(line)
+        if lines:
+            own[INDEX] = ''.join(x + '\n' for x in keep)
+    return own, copies, lines
 
 
 # ---------------------------------------------------------------------------------------------
@@ -422,10 +444,39 @@ def prepare_store(store):
             write_text(store / name, text)
 
 
+def git_busy(hub_root):
+    """A message when a merge, rebase or cherry-pick is open in the hub, else None. Someone is in the
+    middle of it, so the sync must not commit into it, merge over it or abort it."""
+    if not git_publish.is_repo(hub_root):
+        return None
+    git_dir = Path(_git(hub_root, 'rev-parse', '--absolute-git-dir').stdout.strip())
+    if any((git_dir / n).exists() for n in
+           ('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD')):
+        return ('[PULL-BLOCKED] a merge or rebase is open in the hub, so nothing was synced. '
+                'Finish or abort it; the next sync carries on.')
+    return None
+
+
+def merge_lines(base, ours, theirs):
+    """The three versions merged, or None when both sides changed the same or adjacent lines."""
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [Path(tmp) / n for n in ('ours', 'base', 'theirs')]
+        for path, text in zip(paths, (ours, base, theirs)):
+            write_text(path, text.rstrip('\n') + '\n')
+        merged = subprocess.run(['git', 'merge-file', '-p'] + [str(p) for p in paths],
+                                capture_output=True)
+    if merged.returncode != 0:
+        return None
+    return merged.stdout.decode('utf-8', errors='surrogateescape').replace('\r\n', '\n')
+
+
 def commit_store(hub_root, folder=STORE, message='memory sync'):
     """Commit memory files on this machine; a merge refuses to run over uncommitted ones."""
     if folder == STORE and (Path(hub_root) / STORE).is_dir():
         prepare_store(Path(hub_root) / STORE)  # this machine's state must be ignored first
+    rules = Path(hub_root) / RESOURCES / '.gitattributes'
+    if folder == RESOURCES and rules.parent.is_dir() and not rules.exists():
+        write_text(rules, UNION_RULE)
     if (git_publish.is_repo(hub_root)
             and _git(hub_root, 'status', '--porcelain', '--', folder).stdout.strip()):
         _git(hub_root, 'add', '--', folder)
@@ -437,10 +488,13 @@ def pull_hub(hub_root, fetch=True):
     older kept); any other clash aborts the merge. Returns messages."""
     if not (git_publish.is_repo(hub_root) and git_publish.has_origin(hub_root)):
         return []
+    if git_busy(hub_root):
+        return [git_busy(hub_root)]
     branch = git_publish.current_branch(hub_root)
     if not branch:
         return ['[OFFLINE] the hub is on a detached HEAD; synced with the copy on disk.']
     commit_store(hub_root)
+    commit_store(hub_root, RESOURCES, 'shared resources')  # a merge refuses to run over these
     if fetch and _git(hub_root, 'fetch', 'origin').returncode != 0:
         return ['[OFFLINE] could not fetch; synced with the hub copy on disk.']
     if not git_publish.ahead_behind(hub_root, branch)[1]:
@@ -450,7 +504,7 @@ def pull_hub(hub_root, fetch=True):
         return []
     clashes = _git(hub_root, 'diff', '--name-only', '--diff-filter=U').stdout.split('\n')
     clashes = [c for c in clashes if c]
-    if not clashes or any(not c.startswith(STORE + '/') for c in clashes):
+    if not clashes or any(not c.startswith((STORE + '/', RESOURCES + '/')) for c in clashes):
         _git(hub_root, 'merge', '--abort')
         return [f'[PULL-BLOCKED] origin/{branch} could not be merged; synced with the copy on disk. '
                 'Pull the hub by hand. ' + (merge.stderr.strip() or merge.stdout.strip())]
@@ -478,6 +532,18 @@ def resolve_clash(hub_root, path, branch):
     if ours is None or theirs is None:  # edited on one side, deleted on the other
         write_text(hub_root / path, ours if theirs is None else theirs)
         note = f'[KEPT] {path}: deleted on one machine, edited on another; the edit is kept.'
+    elif path.startswith(RESOURCES + '/'):
+        merged = None if base is None else merge_lines(base, ours, theirs)
+        if merged is not None:
+            write_text(hub_root / path, merged)
+            note = f'[SHARED-MERGED] {path}: both machines\' changes are kept.'
+        else:
+            write_text(hub_root / path, theirs)
+            saved = keep_older(hub_root / STORE, RESOURCES, Path(path).name, ours)
+            _git(hub_root, 'add', '--', f'{STORE}/_conflicts')
+            note = (f'[SHARED-CONFLICT] {path}: changed on two machines in the same place. The '
+                    f'version from GitHub is kept; this machine\'s is saved at {saved}. Redo that '
+                    'change on the current text.')
     elif Path(path).name == INDEX:
         names = {k[1] for t in (ours, theirs) for k, _ in index_items(t) if k[0] == 'entry'}
         write_text(hub_root / path,
@@ -497,6 +563,7 @@ def resolve_clash(hub_root, path, branch):
 def keep_older(store, slug, name, text):
     target = store / '_conflicts' / slug / f'{time.strftime("%Y%m%d-%H%M%S")}_{name.replace("/", "_")}'
     write_text(target, text)
+    return target
 
 
 def hub_file_time(hub_root, path, use_git):
@@ -538,7 +605,10 @@ def sync_project(hub_root, host, slug, folder, claude, dry_run=False, confirm_de
         record = json.loads(state_path.read_text(encoding='utf-8'))
         if record.get('folder') == str(folder):  # a different folder has no history: add only
             base = _unpack(record['files'])
-    local, hub = read_folder(folder), read_folder(target)
+    everything, hub = read_folder(folder), read_folder(target)
+    local, copies, copy_lines = split_copies(everything)
+    if local.get(INDEX) == '' and INDEX not in hub and INDEX not in (base or {}):
+        del local[INDEX]  # an index holding only shared copies is not this project's memory
     use_git = git_publish.is_repo(hub_root)
 
     others = None
@@ -547,7 +617,7 @@ def sync_project(hub_root, host, slug, folder, claude, dry_run=False, confirm_de
         nonlocal others
         if others is None:
             others = {strip_stamp(t): str(f) for f in all_memory_folders(claude) if f != folder
-                      for n, t in read_folder(f).items() if n != INDEX}
+                      for n, t in split_copies(read_folder(f))[0].items() if n != INDEX}
         return others.get(strip_stamp(text))
 
     new_local, new_hub, new_base, kept, messages = plan_sync(
@@ -560,7 +630,10 @@ def sync_project(hub_root, host, slug, folder, claude, dry_run=False, confirm_de
         for name, text in kept.items():
             keep_older(store, slug, name, text)
         apply_folder(target, hub, new_hub)
-        apply_folder(folder, local, new_local)
+        after = {**new_local, **copies}
+        if copy_lines:
+            after[INDEX] = after.get(INDEX, '') + ''.join(x + '\n' for x in copy_lines)
+        apply_folder(folder, everything, after)
         if new_base:
             write_text(state_path, json.dumps({'folder': str(folder), 'files': _pack(new_base)}))
         elif state_path.is_file():
@@ -572,9 +645,12 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
              confirm_deletions=False, pull=True, push=True):
     """Pull, sync each {slug: memory folder}, commit and push. Returns messages. Without `pull`,
     only what was already fetched is merged; without `push`, the commit stays on this machine."""
+    import shared_copy  # imports this module
     hub_root = Path(hub_root)
     store = hub_root / STORE
     messages = []
+    if use_git and not dry_run and git_busy(hub_root):
+        return [git_busy(hub_root)]
     with (contextlib.nullcontext() if dry_run else lock(store)):
         if not dry_run:
             if use_git:
@@ -584,8 +660,15 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
             try:
                 messages += sync_project(hub_root, host, slug, folder, claude, dry_run,
                                          confirm_deletions)
+                messages += shared_copy.sync_copies(
+                    hub_root, slug, folder, shared_copy.followed_categories(hub_root, slug),
+                    dry_run)
             except (OSError, ValueError, KeyError) as e:  # one project must not stop the rest
                 messages.append(f'[FAILED] {slug}: {e}')
+        try:
+            messages += shared_copy.write_rules(hub_root, claude, dry_run)
+        except (OSError, ValueError) as e:
+            messages.append(f'[FAILED] every-project file: {e}')
         if use_git and not dry_run:
             if not push:
                 commit_store(hub_root)
@@ -617,6 +700,8 @@ def save_from_project(hub_root, host, claude, project_root):
     if not slug or not git_publish.is_repo(hub_root):
         return False, []
     messages = []
+    if git_busy(hub_root):
+        return False, [git_busy(hub_root)]
     if (hub_root / STORE / slug).is_dir():
         messages += run_sync(hub_root, host, claude, {slug: memory_folder(project_root, claude)},
                              pull=False, push=False)
@@ -658,7 +743,7 @@ def find_stranded(claude, connected_folders):
     known = {_norm(f) for f in connected_folders}
     out = []
     for folder in all_memory_folders(claude):
-        notes = [n for n in read_folder(folder) if n != INDEX]
+        notes = [n for n in split_copies(read_folder(folder))[0] if n != INDEX]
         if notes and _norm(folder) not in known:
             out.append((folder, len(notes), transcript_cwd(folder.parent)))
     return out
@@ -669,9 +754,11 @@ def adopt(hub_root, host, claude, slug, source, dry_run=False, use_git=True):
     holds with different text is kept beside it in _conflicts, and the source is left as it is."""
     hub_root = Path(hub_root)
     store, messages = hub_root / STORE, []
-    found = read_folder(source)
+    found = split_copies(read_folder(source))[0]
     if not found:
         return [f'[FAILED] no notes in {source}']
+    if use_git and not dry_run and git_busy(hub_root):
+        return [git_busy(hub_root)]
     with (contextlib.nullcontext() if dry_run else lock(store)):
         if not dry_run:
             if use_git:

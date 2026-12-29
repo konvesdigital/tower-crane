@@ -30,11 +30,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 import config_lib  # noqa: E402
 import memory_sync as ms  # noqa: E402
 import registry_lib  # noqa: E402
+import shared_copy  # noqa: E402
 import shared_resource_news as resources  # noqa: E402
 
 # Messages the user should see; the rest describe ordinary copying.
 NOTICE_TAGS = ('[CONFLICT]', '[KEPT]', '[HELD]', '[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]',
-               '[INDEX-FULL]', '[DUPLICATE]', '[FAILED]')
+               '[INDEX-FULL]', '[DUPLICATE]', '[FAILED]', '[SHARED-CONFLICT]',
+               '[SHARED-RESTORED]')
 CARRIED = re.compile(r'\[(TO HUB|FROM HUB|DELETED|REMOVED)\] [^/]+/(\S+?)\.md')
 TRANSIENT_TAGS = ('[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]')
 INSTRUCTION = 'Create and update memory files with the Write and Edit tools.'
@@ -231,6 +233,12 @@ def sync(hub_root, host, claude, slug, folder, label, **network):
     return messages
 
 
+def to_redo(lines):
+    """Context asking Claude to act on shared-resource edits that could not be merged."""
+    found = [line for line in lines if line.startswith('[SHARED-CONFLICT]')]
+    return 'Tower Crane needs you to act on this:\n' + '\n'.join(found) if found else ''
+
+
 def reply(kind, lines, context):
     out = {}
     if lines:
@@ -256,15 +264,24 @@ def handle(event, hub_root, host, claude):
             return None
         response = event.get('tool_response')
         new = isinstance(response, dict) and response.get('type') == 'create'
-        lines = [f'Memory {"saved" if new else "updated"}: {name[:-3]}']
-        return {'systemMessage': '\n'.join(lines + take_notices(hub_root, slug))}
+        if shared_copy.is_copy(name):
+            lines = [f'Shared resource updated: {name[len(shared_copy.PREFIX):-3]} (every project '
+                     'that receives it gets this)']
+        else:
+            lines = [f'Memory {"saved" if new else "updated"}: {name[:-3]}']
+        waiting = take_notices(hub_root, slug)
+        out = {'systemMessage': '\n'.join(lines + waiting)}
+        if to_redo(waiting):
+            out['hookSpecificOutput'] = dict(hookEventName=kind, additionalContext=to_redo(waiting))
+        return out
 
     if kind == 'UserPromptSubmit':
         first = first_message(hub_root, event.get('session_id'))
         if not first and said(event.get('prompt')) != 'resume':  # `resume` always syncs
             lines, received = report_carried(hub_root, slug)
             lines += take_notices(hub_root, slug)
-            return reply(kind, lines, arrived(folder, slug, received))
+            context = '\n\n'.join(filter(None, [arrived(folder, slug, received), to_redo(lines)]))
+            return reply(kind, lines, context)
         if is_quick_resume(event.get('prompt')):
             log(hub_root, f'{kind} {slug} quick resume: GitHub not asked')
             return None
@@ -281,17 +298,22 @@ def handle(event, hub_root, host, claude):
             notices.append('GitHub was not checked. Type `resume` to try again.')
         elif any(m.startswith('[PULL-BLOCKED]') for m in notices):
             notices.append('Open a session in the hub to fix this.')
-        context = '\n\n'.join(filter(None, [arrived(folder, slug, received), resource_context]))
+        context = '\n\n'.join(filter(None, [arrived(folder, slug, received), resource_context,
+                                             to_redo(notices)]))
         return reply(kind, lines + notices, context)
 
     if kind == 'FileChanged':
         # After deleting a note Claude edits MEMORY.md; syncing now would change it under that
         # edit. The MEMORY.md change, or the next session, passes the deletion on.
-        if event.get('event') == 'unlink' or inside(event.get('file_path') or '', folder) is None:
+        path = event.get('file_path') or ''
+        name = inside(path, folder)
+        entry = inside(path, Path(hub_root) / ms.RESOURCES)
+        if event.get('event') == 'unlink' or (name is None and entry is None):
             return None
-        # A push merges what it finds on GitHub, so there is no separate pull.
+        # For memory a push merges what it finds, so there is no separate pull. A shared resource
+        # is checked against GitHub first, so an edit meets the current version.
         messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("event")}',
-                        pull=False)
+                        pull=entry is not None or shared_copy.is_copy(name))
         keep_notices(hub_root, slug, [m for m in messages if m.startswith(NOTICE_TAGS)])
         return None
 
@@ -314,8 +336,12 @@ def handle(event, hub_root, host, claude):
         notices.append('Cloud memory looks to be on for this computer. Tower Crane does not sync '
                        'notes that are kept in your Claude account.')
     # Claude Code's own output names; its input spells the first one hook_event_name.
-    out = {'hookSpecificOutput': dict(hookEventName=kind, watchPaths=[str(folder)],
-                                      additionalContext=INSTRUCTION)}
+    watch = [str(folder)]
+    if (Path(hub_root) / ms.RESOURCES).is_dir():
+        watch.append(str(Path(hub_root) / ms.RESOURCES))
+    context = '\n\n'.join(filter(None, [INSTRUCTION, to_redo(notices)]))
+    out = {'hookSpecificOutput': dict(hookEventName=kind, watchPaths=watch,
+                                      additionalContext=context)}
     if notices:
         out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices)
     return out
