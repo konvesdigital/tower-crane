@@ -181,7 +181,7 @@ def report_carried(hub_root, slug):
         lines.append('Received memories from your other machines: '
                      + ', '.join(dict.fromkeys(received.values())))
     if sent:
-        lines.append('Sent to your other machines: ' + ', '.join(dict.fromkeys(sent.values())))
+        lines.append('Sent to GitHub: ' + ', '.join(dict.fromkeys(sent.values())))
     return lines, list(received)
 
 
@@ -267,8 +267,7 @@ def handle(event, hub_root, host, claude):
             return reply(kind, lines, arrived(folder, slug, received))
         if is_quick_resume(event.get('prompt')):
             log(hub_root, f'{kind} {slug} quick resume: GitHub not asked')
-            return reply(kind, ['Memory and shared resources: not checked against your other '
-                                'machines (quick resume).'], '')
+            return None
         messages = sync(hub_root, host, claude, slug, folder, kind)
         waiting = take_notices(hub_root, slug)
         if not any(m.startswith(TRANSIENT_TAGS) for m in messages):  # this sync got through
@@ -279,12 +278,9 @@ def handle(event, hub_root, host, claude):
         resource_lines, resource_context = resource_news(hub_root, slug, project)
         lines += resource_lines
         if any(m.startswith('[OFFLINE]') for m in notices):
-            notices.append('Your other machines were not checked. Type `resume` to try again.')
+            notices.append('GitHub was not checked. Type `resume` to try again.')
         elif any(m.startswith('[PULL-BLOCKED]') for m in notices):
             notices.append('Open a session in the hub to fix this.')
-        elif not received and not resource_lines and ms.git_publish.has_origin(hub_root):
-            if not any(m.startswith('[NOT-PUSHED]') for m in notices):
-                lines.append('Memory and shared resources are up to date with your other machines.')
         context = '\n\n'.join(filter(None, [arrived(folder, slug, received), resource_context]))
         return reply(kind, lines + notices, context)
 

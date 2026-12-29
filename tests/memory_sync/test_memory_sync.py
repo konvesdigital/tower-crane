@@ -301,7 +301,7 @@ def test_hook(tmp):
     hook.keep_notices(one.hub, '_hub', ['[NOT-PUSHED] left over from a killed session'])
     out = run('UserPromptSubmit', session_id='s9', prompt='hello')
     check('first message: drops a push notice this sync has resolved',
-          'killed session' not in out['systemMessage'], out)
+          'killed session' not in str(out), out)
     other = Path(tmp) / 'elsewhere'
     other.mkdir()
     check('unconnected folder does nothing', hook.handle(
@@ -351,7 +351,7 @@ def test_quick_resume(tmp):
     run('SessionStart', source='startup')
     check('start: does not ask GitHub', not (folder / 'alpha.md').exists())
     out = run('UserPromptSubmit', session_id='s1', prompt='Quick resume.')
-    check('quick resume: nothing pulled', 'not checked' in out['systemMessage']
+    check('quick resume: nothing pulled, nothing said', out is None
           and not (folder / 'alpha.md').exists(), out)
     check('quick resume: stays skipped for the session',
           run('UserPromptSubmit', session_id='s1', prompt='go on') is None
@@ -446,22 +446,22 @@ def test_messages(tmp):
     git(two.hub, 'pull', '-q')
     run('SessionStart', source='startup')
     said, _ = run('UserPromptSubmit', session_id='a', prompt='hello')
-    check('message: up to date', 'up to date' in said, said)
+    check('message: current says nothing', said == '', said)
     publish_resources([('Used', 'used.md', ''), ('Ranking', 'rank.md', 'SEO'),
                        ('Git Tips', 'tips.md', '')],
                       {'used.md': 'v2', 'rank.md': 'r', 'tips.md': 't'})
     said, context = run('UserPromptSubmit', session_id='b', prompt='hello')
     check('message: resources by how they matter here', 'in use here: Used' in said
           and 'ready to use here: Ranking' in said and 'you can adopt (say "shared resources"): Git Tips'
-          in said and 'up to date' not in said and 'rank.md' in context, said)
+          in said and 'rank.md' in context, said)
     said, _ = run('UserPromptSubmit', session_id='c', prompt='hello')
-    check('message: news told once', 'up to date' in said, said)
+    check('message: news told once', said == '', said)
 
     note = folder / 'gamma.md'
     note.write_text(NOTE.format('gamma', 'g'), encoding='utf-8')
     run('FileChanged', file_path=str(note), event='add')
     said, _ = run('UserPromptSubmit', session_id='c', prompt='go on')
-    check('message: send confirmed at the next message', 'Sent to your other machines: gamma' in said,
+    check('message: send confirmed at the next message', 'Sent to GitHub: gamma' in said,
           said)
     check('message: confirmed once', run('UserPromptSubmit', session_id='c', prompt='go on')[0] == '')
     git(two.hub, 'remote', 'set-url', 'origin', str(Path(tmp) / 'missing.git'))
@@ -469,9 +469,11 @@ def test_messages(tmp):
     run('FileChanged', file_path=str(note), event='change')
     said, _ = run('UserPromptSubmit', session_id='c', prompt='go on')
     check('message: not called sent while offline', 'Sent to' not in said and 'NOT-PUSHED' in said, said)
+    said, _ = run('UserPromptSubmit', session_id='o', prompt='hello')
+    check('message: offline says GitHub was not checked', 'GitHub was not checked' in said, said)
     git(two.hub, 'remote', 'set-url', 'origin', str(bare))
     said, _ = run('UserPromptSubmit', session_id='d', prompt='hello')
-    check('message: sent once back online', 'Sent to your other machines: gamma' in said, said)
+    check('message: sent once back online', 'Sent to GitHub: gamma' in said, said)
 
 
 def test_state_never_committed(tmp):

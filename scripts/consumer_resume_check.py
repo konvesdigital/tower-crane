@@ -71,6 +71,16 @@ def _run(python_launcher, script_name, extra_args=None):
     return output if output else '(nothing to report)'
 
 
+def _toolkit_current(output):
+    """Whether section 1 leaves nothing to look at. The update check prints nothing for a version
+    the hub rejected, and can print a warning above its `up to date` line. Uncommitted hub changes
+    are not a consumer's to act on."""
+    if '[WARN]' in output:
+        return False
+    rest = [l for l in output.splitlines() if 'has uncommitted changes' not in l]
+    return all('is up to date' in l or l == '(nothing to report)' for l in rest)
+
+
 def _summary_lines(outputs, project_root, slug):
     """One line per area from the numbered step outputs (list of str, steps 1-7, '' if skipped)."""
     out = []
@@ -80,7 +90,7 @@ def _summary_lines(outputs, project_root, slug):
     upd, comp, ready, tick, shared, unpushed = (outputs[0], outputs[1], outputs[2], outputs[3],
                                                 outputs[4], outputs[5])
 
-    out.append("hub toolkit: " + ("current (nothing to review)" if 'up to date' in upd
+    out.append("hub toolkit: " + ("current (nothing to review)" if _toolkit_current(upd)
                                   else "NEEDS A LOOK - read section 1"))
 
     m = re.search(r'Summary: (\d+) passed, (\d+) warning\(s\), (\d+) failure\(s\)', comp)
