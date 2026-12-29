@@ -15,6 +15,7 @@ project only. One script for four events:
 Anything a FileChanged sync needs to say is kept in memory\\.state\\ and shown by a later
 event. A session in a folder that is not a connected project does nothing. A hook must not get
 in the way of work, so every failure is reported as a message and the exit code is always 0.
+A machine whose config.local.json says "memory_sync": false does nothing here.
 """
 
 import contextlib
@@ -210,8 +211,8 @@ def resource_news(hub_root, slug, project):
     found = resources.news(hub_root, project, followed, since)
     mark_seen(hub_root, slug)
     labels = {'updated': 'Updated shared resources in use here',
-              'added': 'New shared resources, ready to use here',
-              'offered': 'New shared resources you can adopt (say "shared resources")'}
+              'added': 'New shared resources, ready to use here'}
+    found = [item for item in found if item[2] in labels]  # nothing about ones not used here
     lines = [f'{label}: ' + ', '.join(n for n, _, w in found if w == what)
              for what, label in labels.items() if any(w == what for _, _, w in found)]
     if not lines:
@@ -356,8 +357,9 @@ def main():
         event = json.loads(sys.stdin.buffer.read().decode('utf-8', errors='replace'))
         # stdout carries the hook's JSON; a notice printed by shared code would spoil it.
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            host = config_lib.get_shared_config(toolkit)['host_id']
-            out = handle(event, toolkit.parent, host, ms.claude_dir())
+            config = config_lib.get_shared_config(toolkit)
+            out = (handle(event, toolkit.parent, config['host_id'], ms.claude_dir())
+                   if ms.switched_on(config) else None)
         notice = printed.getvalue().strip()
         if notice and event.get('hook_event_name') != 'FileChanged':
             out = dict(out or {})

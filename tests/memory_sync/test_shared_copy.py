@@ -206,10 +206,49 @@ def test_open_merge(tmp):
     check('sync carries on afterwards', has(messages, '[TO HUB]', 'delta'), messages)
 
 
+def test_disconnect(tmp):
+    one, two = setup(tmp)
+    project = Path(tmp) / 'proj'
+    project.mkdir()
+    one.folder = ms.memory_folder(project, one.claude)
+    one.folder.mkdir(parents=True)
+    one.save('alpha', 'own memory')
+    one.sync()
+    edit(one, 'first', 'edited just before')
+    messages = ms.disconnect_project(one.hub, 'ONE', one.claude, 'proj', project)
+    check('disconnect removes copy and index line',
+          copy_of(one) is None and COPY not in one.index(), (messages, one.index()))
+    check('disconnect keeps own memory and hub copy of it',
+          one.read('alpha') and '(alpha.md)' in one.index()
+          and (one.hub / 'memory' / 'proj' / 'alpha.md').is_file())
+    check('last edit reaches the resource first', b'edited just before' in source(one), source(one))
+    state = one.hub / 'memory' / '.state'
+    check('sync records forgotten',
+          not (state / 'proj.json').exists() and not (state / 'copies-proj.json').exists())
+    one.delete('alpha')
+    one.sync()
+    check('connecting again restores, never deletes', one.read('alpha') and copy_of(one), one.index())
+
+
+def test_disconnected_elsewhere(tmp):
+    one, two = setup(tmp)
+    registry = one.hub / 'consumers' / 'proj.md'
+    registry.write_text(REGISTRY.replace('hosts:\n', 'hosts:\n  ONE:\n    path: x\n'
+                                         '    registered: 2026-01-01\n'), encoding='utf-8')
+    one.save('alpha', 'own memory')
+    one.sync()
+    ms.run_sync(one.hub, 'ONE', one.claude, {})
+    check('a connected project keeps its copies', copy_of(one) is not None)
+    registry.unlink()
+    messages = ms.run_sync(one.hub, 'ONE', one.claude, {})
+    check('disconnected elsewhere: copies removed here',
+          copy_of(one) is None and COPY not in one.index() and one.read('alpha'), messages)
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         test(tmp)
-    for case in (test_clashes, test_open_merge):
+    for case in (test_clashes, test_open_merge, test_disconnect, test_disconnected_elsewhere):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             case(tmp)
     print(f'{len(t.FAILS)} failure(s)')

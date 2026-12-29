@@ -381,6 +381,11 @@ def all_memory_folders(claude):
     return sorted(p for p in (Path(claude) / 'projects').glob('*/memory') if p.is_dir())
 
 
+def switched_on(config):
+    """Sync is on unless this machine's config.local.json says "memory_sync": false."""
+    return config.get('memory_sync') is not False
+
+
 def connected_projects(hub_root, host):
     """{slug: project path} for the hub and every consumer registered on this host."""
     found = {HUB_SLUG: Path(hub_root)}
@@ -665,6 +670,7 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
                     dry_run)
             except (OSError, ValueError, KeyError) as e:  # one project must not stop the rest
                 messages.append(f'[FAILED] {slug}: {e}')
+        messages += release_disconnected(hub_root, host, projects, dry_run)
         try:
             messages += shared_copy.write_rules(hub_root, claude, dry_run)
         except (OSError, ValueError) as e:
@@ -674,6 +680,65 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
                 commit_store(hub_root)
             elif something_to_send(hub_root):
                 messages += publish_store(hub_root, host)
+    return messages
+
+
+def release_project(hub_root, slug, folder, dry_run=False):
+    """Take one project out of the sync on this machine: remove its shared-resource copies (an
+    edited one is kept in _conflicts) and forget what was last synced, so connecting again only
+    adds and merges. Its own memory and the hub's copy of it stay. Call under lock()."""
+    import shared_copy  # imports this module
+    messages = shared_copy.sync_copies(hub_root, slug, folder, [], dry_run)
+    if not dry_run:
+        state = Path(hub_root) / STORE / '.state'
+        for name in (f'{slug}.json', f'seen-{slug}', f'notices-{slug}.txt', f'carried-{slug}.txt'):
+            (state / name).unlink(missing_ok=True)
+    return messages
+
+
+def release_disconnected(hub_root, host, skip=(), dry_run=False):
+    """Release every project this machine still holds copies for but is no longer connected to,
+    which is how a disconnect made on another machine reaches this one. Call under lock()."""
+    hub_root, messages = Path(hub_root), []
+    for record in sorted((hub_root / STORE / '.state').glob('copies-*.json')):
+        slug = record.stem[len('copies-'):]
+        if slug in skip:
+            continue
+        registry = hub_root / 'consumers' / f'{slug}.md'
+        if registry.is_file():
+            consumer = registry_lib.parse_registry(registry)
+            if consumer is None or host in consumer['hosts']:  # unreadable: leave it alone
+                continue
+        try:
+            folder = Path(json.loads(record.read_text(encoding='utf-8'))['folder'])
+            if folder.is_dir():
+                messages += release_project(hub_root, slug, folder, dry_run)
+            elif not dry_run:
+                record.unlink()
+        except (OSError, ValueError, KeyError) as e:
+            messages.append(f'[FAILED] {slug}: {e}')
+    return messages
+
+
+def disconnect_project(hub_root, host, claude, slug, project_path, sync=True):
+    """For `disconnect project`, before the registry entry goes: send this project's edits a last
+    time, then release it. Returns messages."""
+    hub_root = Path(hub_root)
+    store = hub_root / STORE
+    record = store / '.state' / f'copies-{slug}.json'
+    held = (store / slug).is_dir() or record.is_file()
+    if not held:  # never synced here
+        return []
+    folder = memory_folder(project_path, claude)
+    if record.is_file():
+        folder = Path(json.loads(record.read_text(encoding='utf-8'))['folder'])
+    if not folder.is_dir():
+        return []
+    messages = []
+    if sync:
+        messages += run_sync(hub_root, host, claude, {slug: folder})
+    with lock(store):
+        messages += release_project(hub_root, slug, folder)
     return messages
 
 

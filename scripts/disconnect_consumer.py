@@ -21,7 +21,11 @@ Registry side: each removed host's hosts.<host_id> entry is deleted. If 0 hosts 
 consumers\\<slug>.md file is hard-deleted. If exactly 1 host remains, scope auto-reverts to
 `local`.
 
-Not touched: any adopted shared_resources\\ stub, or COMPLIANCE_GUIDANCE.md's broadcast section.
+Skills made by adopting a shared resource are removed too, and on this machine so are the shared
+resource copies in the project's memory. The project's own memory stays.
+
+Not touched: any shared_resources\\ folder in the project, or COMPLIANCE_GUIDANCE.md's broadcast
+section.
 
 Reused by remove_hub.py (this-only, looped across every consumer connected on this machine).
 """
@@ -43,6 +47,7 @@ from config_lib import (
     HUB_POINTER_IMPORT_LINE, HUB_POINTER_RELPATH, HUB_DISPATCH_RELPATH,
     CONSUMER_OWNED_PATHS, scoped_status_paths, EXCEPTIONS_RELPATH,
 )
+import memory_sync
 import registry_lib
 from new_consumer import SKILL_PIECES, STANDALONE_SKILLS
 
@@ -64,6 +69,30 @@ def local_skill_names(consumer):
     names.update(STANDALONE_SKILLS)
     names.update(o['name'] for o in consumer['private_opted_in'])
     return names
+
+
+ADOPTION_MARKER = re.compile(r'<!--\s*shared_resources:(?:(?!-->).)*?hub-rel:shared_resources/', re.S)
+
+
+def adopted_skill_names(target_path):
+    """Skills made by adopting a shared resource, found by their marker: the registry does not list
+    them. A skill made from an insight has no hub-rel: and is the project's own."""
+    skills_dir = Path(target_path) / '.claude' / 'skills'
+    return {p.parent.name for p in skills_dir.glob('*/SKILL.md')
+            if ADOPTION_MARKER.search(p.read_text(encoding='utf-8', errors='replace'))}
+
+
+def release_memory(slug, host_id, target_path, config, log):
+    """Remove the shared-resource copies from this project's memory on this machine."""
+    try:
+        messages = memory_sync.disconnect_project(
+            PROJECT_ROOT, host_id, memory_sync.claude_dir(), slug, target_path,
+            sync=memory_sync.switched_on(config))
+    except (OSError, ValueError, KeyError, RuntimeError) as e:
+        log(f"  warn   memory and shared-resource copies not cleaned up: {type(e).__name__}: {e}")
+        return
+    for line in messages:
+        log(f"  {line}")
 
 
 def replace_prose_sections(text, date, mode):
@@ -125,7 +154,8 @@ def _detect_shared_content(target_path, consumer, config):
 
     skills_dir = target_path / '.claude' / 'skills'
     skills_present = sorted(
-        name for name in local_skill_names(consumer) if (skills_dir / name).exists())
+        name for name in local_skill_names(consumer) | adopted_skill_names(target_path)
+        if (skills_dir / name).exists())
 
     return {
         'n_imports': n_imports, 'sections_present': sections_present,
@@ -439,7 +469,7 @@ def strip_local_references(target_path, consumer, config, mode, log, is_last_hos
     removed_skills = []
     if is_last_host:
         skills_dir = target_path / '.claude' / 'skills'
-        for name in sorted(local_skill_names(consumer)):
+        for name in sorted(local_skill_names(consumer) | adopted_skill_names(target_path)):
             skill_dir = skills_dir / name
             if skill_dir.exists():
                 shutil.rmtree(skill_dir)
@@ -523,6 +553,7 @@ def disconnect_host(slug, host_id, config, mode, log, do_local_cleanup=True):
     is_last_host = len(consumer['hosts']) == 1
 
     if do_local_cleanup:
+        release_memory(slug, host_id, consumer['hosts'][host_id]['path'], config, log)
         base['local'] = strip_local_references(consumer['hosts'][host_id]['path'], consumer, config,
                                                  mode, log, is_last_host=is_last_host)
     else:

@@ -79,8 +79,10 @@ def save_to_hub(root):
     needs a hub session. False when something was left unsent."""
     toolkit = Path(__file__).resolve().parent.parent
     try:
-        host = config_lib.get_shared_config(toolkit)['host_id']
-        sent, messages = memory_sync.save_from_project(toolkit.parent, host,
+        config = config_lib.get_shared_config(toolkit)
+        if not memory_sync.switched_on(config):
+            return True
+        sent, messages = memory_sync.save_from_project(toolkit.parent, config['host_id'],
                                                        memory_sync.claude_dir(), root)
     except Exception as e:  # noqa: BLE001 - the project's own checkpoint has already happened
         print(f'[HUB-BLOCKED] memory and shared resources not sent: {type(e).__name__}: {e}')

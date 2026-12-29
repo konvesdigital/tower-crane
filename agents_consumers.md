@@ -94,6 +94,16 @@ consumer registered on this host) — so a project that reached a half-set-up st
 (hand-copied, cloned onto a new machine, old disconnect) is caught too. A legacy `FIRST_RUN.md`
 still on disk is reported for deletion.
 
+**Shared-resource categories.** Ask this for every project not yet in the registry (items 1, 2 and
+4), the same way whether or not it was ever connected before. Do not look up what it followed earlier.
+1. Run `toolkit/scripts/new_consumer.py --list-categories`. No categories → skip the rest.
+2. Read the project's own `CLAUDE.md` and `README.md`, if any, and ask which categories apply,
+   suggesting those the files point to. None is a valid answer.
+3. Pass the answer as `--categories <names>` on the `new_consumer.py` run. It records the
+   subscription and installs those categories' private skills.
+4. After the run, update the project's "Adopted Shared Resources" listing for them
+   (`templates\shared_resources.md`, "Backfilling").
+
 Either path: run `toolkit/scripts/check_tower_crane.py` to confirm the consumer validates clean.
 
 ## Disconnecting a consumer
@@ -104,8 +114,9 @@ machine's own connection specifically — strips `CLAUDE.md`'s `@import` lines,
 `.claude\settings.json`'s hook entries + the `Read` permission rule, and every
 `.claude\skills\<name>\` directory from the local copy, then prints a close-out summary of exactly
 what it found and removed. That summary is the authoritative record — relay it, don't predict it in
-advance. Deliberately NOT touched: any `shared_resources\` adopted stub (its `hub-rel:` marker goes
-stale, doesn't break) and `COMPLIANCE_GUIDANCE.md`'s broadcast section.
+advance. It also removes the skills made by adopting a shared resource and the shared-resource copies
+in this machine's memory for the project. The project's own memory, anything it made from an insight
+and `COMPLIANCE_GUIDANCE.md`'s broadcast section stay.
 
 Two things are required to run it — ask for whichever isn't already stated in the request:
 1. **Which consumer.** Identify from the registry (`consumers\<slug>.md`) — never infer from a Next

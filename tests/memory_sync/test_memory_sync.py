@@ -3,6 +3,7 @@
 stand in for two machines; nothing touches real memory or a real remote.
 Run: <python_launcher> tests/memory_sync/test_memory_sync.py  (exit 0 = all pass)."""
 
+import io
 import os
 import subprocess
 import sys
@@ -308,6 +309,21 @@ def test_hook(tmp):
         {'hook_event_name': 'SessionStart', 'cwd': str(other)}, one.hub, 'ONE', one.claude) is None)
 
 
+def test_switched_off(tmp):
+    real = hook.config_lib.get_shared_config, hook.handle, sys.stdin
+    ran = []
+    hook.handle = lambda *a: ran.append(1)
+    try:
+        for setting, expected in (({}, 1), ({'memory_sync': True}, 1), ({'memory_sync': False}, 0)):
+            ran.clear()
+            hook.config_lib.get_shared_config = lambda t, s=setting: dict(host_id='ONE', **s)
+            sys.stdin = io.TextIOWrapper(io.BytesIO(b'{"hook_event_name": "SessionStart"}'))
+            hook.main()
+            check(f'hook with setting {setting} runs {expected} time(s)', len(ran) == expected, ran)
+    finally:
+        hook.config_lib.get_shared_config, hook.handle, sys.stdin = real
+
+
 def test_lock(tmp):
     store = Path(tmp) / 'memory'
     scripts = Path(ms.__file__).parent
@@ -452,8 +468,8 @@ def test_messages(tmp):
                       {'used.md': 'v2', 'rank.md': 'r', 'tips.md': 't'})
     said, context = run('UserPromptSubmit', session_id='b', prompt='hello')
     check('message: resources by how they matter here', 'in use here: Used' in said
-          and 'ready to use here: Ranking' in said and 'you can adopt (say "shared resources"): Git Tips'
-          in said and 'rank.md' in context, said)
+          and 'ready to use here: Ranking' in said and 'Git Tips' not in said + context
+          and 'rank.md' in context, said)
     said, _ = run('UserPromptSubmit', session_id='c', prompt='hello')
     check('message: news told once', said == '', said)
 
@@ -499,7 +515,7 @@ def main():
     test_index_layout()
     for test in (test_copy_and_merge, test_conflicts, test_held_deletions,
                  test_git_clash_and_offline, test_push_race,
-                 test_dry_run_and_adopt, test_hook, test_lock,
+                 test_dry_run_and_adopt, test_hook, test_switched_off, test_lock,
                  test_quick_resume,
                  test_checkpoint_from_project,
                  test_messages,

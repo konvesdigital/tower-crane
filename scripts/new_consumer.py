@@ -53,6 +53,7 @@ from config_lib import (
     render_claude_md_block, consumer_claude_md_template, ADOPTED_SHARED_RESOURCES_NONE,
 )
 import registry_lib
+import shared_copy
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 # consumers\ is private hub state, not shipped toolkit content - it lives at the outer root
@@ -88,6 +89,27 @@ STANDALONE_SKILLS = ['update', 'commands', 'capability_relationships']
 
 def write_utf8(path, content):
     path.write_text(content, encoding='utf-8', newline='\n')
+
+
+def catalog_categories():
+    """{category: number of resources} a project can follow. "Every project" needs no choosing."""
+    found = shared_copy.entries(PROJECT_ROOT) or {}
+    counts = {}
+    for _, category, _ in found.values():
+        if category and category.casefold() != shared_copy.EVERY:
+            counts[category] = counts.get(category, 0) + 1
+    return counts
+
+
+def category_skills(categories):
+    """The private skills whose frontmatter names one of these categories."""
+    wanted = {c.casefold() for c in categories}
+    names = []
+    for path in sorted(PRIVATE_SKILLS_DIR.glob('*/SKILL.md')):
+        m = re.search(r'^category:\s*(.+?)\s*$', path.read_text(encoding='utf-8'), re.M)
+        if m and m.group(1).casefold() in wanted:
+            names.append(path.parent.name)
+    return names
 
 
 def get_slug(name):
@@ -215,8 +237,8 @@ def print_close_out_summary(project_name, target_path, existing_consumer, alread
 
 def main():
     parser = argparse.ArgumentParser(description="Scaffold a new tower_crane consumer project.")
-    parser.add_argument('--target-path', required=True, help="Absolute path to the new consumer's project root.")
-    parser.add_argument('--project-name', required=True, help='Full title in Title Case (e.g. "My Cool Project").')
+    parser.add_argument('--target-path', help="Absolute path to the new consumer's project root.")
+    parser.add_argument('--project-name', help='Full title in Title Case (e.g. "My Cool Project").')
     parser.add_argument('--tools', nargs='*', default=['consistency_check'],
                          help="Tools to opt into (each needs templates/optins/<tool>.json). Pass --tools with no "
                               "values for a consumer with no hooks. Default: consistency_check.")
@@ -224,6 +246,10 @@ def main():
                          help="Private tools to opt into - each needs either "
                               "toolkit_private/templates/optins/<name>.json (hook) or "
                               "toolkit_private/templates/skills/<name>/SKILL.md (Track-1 skill). Default: none.")
+    parser.add_argument('--categories', nargs='*', default=[],
+                         help="Shared-resource categories a project not yet registered follows.")
+    parser.add_argument('--list-categories', action='store_true',
+                         help="List the shared-resource categories and exit.")
     parser.add_argument('--no-continuity', action='store_true',
                          help="Opt out of the (default-on) continuity protocol piece. filing + compliance + "
                               "shared_resources are always imported.")
@@ -249,6 +275,13 @@ def main():
                               "(registry entry printed, not written) and run no git clone/pull/commit/push "
                               "in either repo. The target folder IS written - point it at a scratch folder.")
     args = parser.parse_args()
+
+    if args.list_categories:
+        for name, count in sorted(catalog_categories().items()):
+            print(f"{name} ({count} resource(s))")
+        return
+    if not args.target_path or not args.project_name:
+        parser.error('--target-path and --project-name are required')
 
     target_path = Path(args.target_path)
     project_name = args.project_name
@@ -278,6 +311,17 @@ def main():
         optin_path = OPTINS_DIR / f"{t}.json"
         if not optin_path.exists():
             raise RuntimeError(f"Unknown tool '{t}' - no opt-in snippet at {optin_path}")
+
+    known = {c.casefold(): c for c in catalog_categories()}
+    unknown = [c for c in args.categories if c.casefold() not in known]
+    if unknown:
+        raise RuntimeError(f"No shared-resource category named {', '.join(unknown)}. "
+                            f"Known: {', '.join(sorted(known.values())) or '(none)'}")
+    categories = [known[c.casefold()] for c in args.categories]
+    if categories and (CONSUMERS_DIR / f"{slug}.md").exists():
+        print("  note   already registered - its categories stay as recorded; --categories ignored.")
+        categories = []
+    private_tools = list(dict.fromkeys(private_tools + category_skills(categories)))
 
     private_tool_kinds = {}  # name -> 'hook' | 'skill'
     for t in private_tools:
@@ -737,6 +781,9 @@ def main():
         remote_line = f"remote: {captured_remote}\n" if captured_remote else ""
         hosts_yaml = registry_lib.format_hosts_block(
             {config['host_id']: {'path': registry_path_forward_slash, 'registered': scaffold_date}})
+        if categories:
+            private_opted_in_yaml += '\nprivate_categories:\n' + '\n'.join(
+                f"  - category: {c}\n    since: {scaffold_date}" for c in categories)
         registry = f"""# {project_name}
 
 ```yaml
