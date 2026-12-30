@@ -6,7 +6,7 @@ Called by memory_sync.py; not run on its own.
   A category the project follows   one copy per entry in the project's memory folder
                                    (tc_shared_<entry>.md) with `name` and `description` headers
                                    and a MEMORY.md line. An edit to a copy goes back to the entry.
-  "Every project"                  one generated file, ~/.claude/rules/tower_crane_every_project.md,
+  "Always loaded"                  one generated file, ~/.claude/rules/tower_crane_always_loaded.md,
                                    which Claude Code loads in every project on the machine.
 
 The entry in shared_resources\\ is the source. A record of what was last copied
@@ -27,8 +27,8 @@ from pathlib import Path
 import memory_sync as ms
 
 PREFIX = 'tc_shared_'
-EVERY = 'every project'
-RULES_FILE = 'tower_crane_every_project.md'
+ALWAYS = 'always loaded'
+RULES_FILE = 'tower_crane_always_loaded.md'
 SOURCE_LINE = 'Shared resource (Tower Crane):'
 CATALOG = f'{ms.RESOURCES}/CATALOG.md'
 
@@ -115,7 +115,7 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
         if record.get('folder') == str(folder):
             base = ms._unpack(record['files'])
     have = {n: t for n, t in ms.read_folder(folder).items() if is_copy(n)}
-    followed = {c.casefold() for c in categories} - {EVERY}
+    followed = {c.casefold() for c in categories} - {ALWAYS}
     wanted = {PREFIX + f: f for f, (_, category, _) in found.items()
               if category.casefold() in followed}
 
@@ -139,7 +139,7 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
                 messages.append(f'[SHARED-ADDED] {slug}/{file}')
             else:
                 messages.append(f'[SHARED-RESTORED] {slug}/{file}: its copy was deleted and is '
-                                'back. To remove the resource itself, delete it in the hub.')
+                                'back. To remove the resource itself, do that in the hub.')
         elif _same(body, entry):
             pass
         elif was is not None and _same(body, was):
@@ -158,8 +158,8 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
             else:
                 saved = keep(name, copy)
                 messages.append(f'[SHARED-CONFLICT] {slug}/{file}: changed here and in the hub in '
-                                f'the same place. The hub version is kept; yours is saved at '
-                                f'{saved}. Redo your change on the current text.')
+                                f'the same place. The hub version is kept. Your version is saved at '
+                                f'{saved}. Ask Claude to reapply your change.')
         after[name] = render(hub_root, file, title, description, text)
         new_base[name] = text
         lines.append(f'- [{title}]({name}) - {description}')
@@ -172,9 +172,10 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
 
     for name in sorted(set(have) - set(wanted)):
         if not _same(body_of(have[name]), base.get(name)):
-            keep(name, have[name])
+            saved = keep(name, have[name])
             messages.append(f'[SHARED-CONFLICT] {slug}/{name[len(PREFIX):]}: no longer received here '
-                            f'but its copy was edited; kept in {ms.STORE}/_conflicts/{slug}/.')
+                            f'but its copy was edited. Your version is saved at {saved} if you want '
+                            'it back.')
         else:
             messages.append(f'[SHARED-REMOVED] {slug}/{name[len(PREFIX):]}')
         del after[name]
@@ -201,20 +202,20 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
     if lines and (new_index.count('\n') >= ms.INDEX_WARN_LINES or size >= ms.INDEX_WARN_BYTES):
         messages.append(f'[INDEX-FULL] {slug}: {ms.INDEX} is {new_index.count(chr(10))} lines / '
                         f'{size} bytes with shared resources; Claude Code loads only the first 200 '
-                        'lines or 25KB.')
+                        'lines or 25KB. Ask Claude to trim this project\'s memory.')
     return messages
 
 
 def write_rules(hub_root, claude, dry_run=False):
-    """Keep the "every project" file in step with the hub. Returns messages."""
+    """Keep the "Always loaded" file in step with the hub. Returns messages."""
     hub_root, path = Path(hub_root), Path(claude) / 'rules' / RULES_FILE
     found = entries(hub_root)
     if found is None:
         return []
-    files = sorted(f for f, (_, category, _) in found.items() if category.casefold() == EVERY)
+    files = sorted(f for f, (_, category, _) in found.items() if category.casefold() == ALWAYS)
     text = ''
     if files:
-        parts = [f'# Shared resources for every project (Tower Crane)\n\nGenerated from '
+        parts = [f'# "Always loaded" shared resources (Tower Crane)\n\nGenerated from '
                  f'{hub_root / ms.RESOURCES}. To change one, edit its entry there; edits to this '
                  'file are replaced.']
         for file in files:
@@ -229,10 +230,11 @@ def write_rules(hub_root, claude, dry_run=False):
     messages = []
     if current and current != written.get(str(path)):
         messages.append(f'[SHARED-CONFLICT] {path.name}: edited by hand; the edited file is kept in '
-                        f'{ms.STORE}/_conflicts/_every_project/.')
+                        f'{ms.STORE}/_conflicts/_always_loaded/. To change these '
+                        'resources, edit them in the hub.')
         if not dry_run:
-            ms.keep_older(hub_root / ms.STORE, '_every_project', path.name, current)
-    messages.append(f'[SHARED-RULES] {path.name}: {len(files)} "every project" '
+            ms.keep_older(hub_root / ms.STORE, '_always_loaded', path.name, current)
+    messages.append(f'[SHARED-RULES] {path.name}: {len(files)} "Always loaded" '
                     f'resource(s)')
     if not dry_run:
         if text:
@@ -245,7 +247,7 @@ def write_rules(hub_root, claude, dry_run=False):
 
 
 def remove_rules(hub_root, claude):
-    """Delete the "every project" file this hub wrote. One edited since, or not written from here,
+    """Delete the "Always loaded" file this hub wrote. One edited since, or not written from here,
     is left in place. Returns messages."""
     hub_root, path = Path(hub_root), Path(claude) / 'rules' / RULES_FILE
     if not path.is_file():

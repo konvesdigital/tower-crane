@@ -131,7 +131,7 @@ nodes:
     context: hub
     description: >-
       Reverses setup_machine for this whole machine: disconnects every consumer connected here,
-      sends memory a last time and removes the shared-resource copies and the "every project" file,
+      sends memory a last time and removes the shared-resource copies and the "Always loaded" file,
       clears this machine's own config.local.json/self-use state, and removes the origin remote
       from both repos, so a later setup_machine run here starts genuinely clean. Like "Safely
       Remove Hardware": makes the folders safe to delete but never deletes them or any of your work.

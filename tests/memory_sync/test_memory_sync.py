@@ -529,19 +529,19 @@ def test_uninstall(tmp):
     (one.hub / 'shared_resources').mkdir()
     (one.hub / 'shared_resources' / 'rank.md').write_text('r\n', encoding='utf-8')
     (one.hub / 'shared_resources' / 'CATALOG.md').write_text(
-        CATALOG + '| Ranking | reference | `rank.md` | every project |  | d | 2026-01-01 |  |\n',
+        CATALOG + '| Ranking | reference | `rank.md` | always loaded |  | d | 2026-01-01 |  |\n',
         encoding='utf-8')
     folder = ms.memory_folder(one.hub, one.claude)
     folder.mkdir(parents=True)
     (folder / 'early.md').write_text(NOTE.format('early', 'e'), encoding='utf-8')
     ms.run_sync(one.hub, 'ONE', one.claude, {'_hub': folder})
-    rules = one.claude / 'rules' / 'tower_crane_every_project.md'
+    rules = one.claude / 'rules' / 'tower_crane_always_loaded.md'
     written = rules.read_text(encoding='utf-8')
     (folder / 'late.md').write_text(NOTE.format('late', 'l'), encoding='utf-8')
     ms.uninstall(one.hub, 'ONE', one.claude)
     check('uninstall: last note sent', 'memory/_hub/late.md'
           in git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout)
-    check('uninstall: every-project file removed', not rules.exists())
+    check('uninstall: always-loaded file removed', not rules.exists())
     check('uninstall: memory stays', (folder / 'late.md').is_file())
     rules.parent.mkdir(parents=True, exist_ok=True)
     rules.write_text(written + 'mine\n', encoding='utf-8')

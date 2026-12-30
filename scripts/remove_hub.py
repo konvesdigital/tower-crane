@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import get_shared_config, commit_hub_changes
 import memory_sync
+import user_hook
 import registry_lib
 from disconnect_consumer import disconnect_host
 
@@ -106,6 +107,13 @@ def _print_consumer_summary(slug, host_result):
 def _end_sync(config):
     """The last memory sync and the removal of what it put outside the hub. A failure is reported
     and does not stop the uninstall."""
+    try:
+        message = user_hook.remove(SHARED_ROOT, memory_sync.claude_dir())
+    except (OSError, ValueError) as e:
+        message = (f'[FAILED] the "Always loaded" hook is still in your user-wide settings.json; '
+                   f'it does nothing once the hub is gone: {e}')
+    if message:
+        print(message)
     try:
         messages = memory_sync.uninstall(PROJECT_ROOT, config['host_id'], memory_sync.claude_dir(),
                                          sync=memory_sync.switched_on(config))

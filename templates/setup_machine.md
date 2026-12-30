@@ -230,10 +230,16 @@ Sync is on by default. Take these in order.
    - **What the first sync will do:** summarize step 1's lines in plain words (notes that will be
      sent, notes that will arrive, anything held or in conflict). With no such lines, say there is
      nothing to sync yet.
+   - **Other projects:** one hook goes into their user-wide `~/.claude/settings.json`, so shared
+     "Always loaded" shared
+     resources stay current in projects not connected to the hub.
+     `uninstall` removes it.
    - **How to turn it off:** `"memory_sync": false` in `toolkit\config.local.json`.
-3. Run `<python_launcher> toolkit/scripts/self_hooks.py --enable memory_sync_hook`, then tell the
-   user it starts with their next session here. If the user has asked for it to be off, write
-   `"memory_sync": false` into `config.local.json` instead.
+3. Run `<python_launcher> toolkit/scripts/self_hooks.py --enable memory_sync_hook`, then
+   `<python_launcher> toolkit/scripts/user_hook.py --install`, and tell the user it starts with
+   their next session. A `[FAILED]` line leaves their settings untouched: report it. If the user has
+   asked for sync to be off, run neither and write `"memory_sync": false` into `config.local.json`
+   instead.
 
 ## Step 9 — Finish
 Confirm to the user: `config.local.json` is filled and validated. This machine is ready to

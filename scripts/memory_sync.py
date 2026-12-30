@@ -52,6 +52,7 @@ STORE = 'memory'
 RESOURCES = 'shared_resources'
 INDEX = 'MEMORY.md'
 STAMP_KEYS = ('tc_saved_host', 'tc_saved_project')
+LOOK = ' Ask Claude in a hub session to look into this.'
 UNION_RULE = 'CATALOG.md merge=union\n'  # two machines adding rows keeps both
 INDEX_WARN_LINES, INDEX_WARN_BYTES = 180, 22 * 1024  # Claude Code loads 200 lines / 25KB
 LOCK_WAIT_SECONDS = 40  # shorter than any hook timeout
@@ -302,7 +303,8 @@ def plan_sync(base, local, hub, host, slug, local_time, hub_time, elsewhere=None
         lines, size = il.count('\n'), len(il.encode('utf-8', errors='surrogateescape'))
         if lines >= INDEX_WARN_LINES or size >= INDEX_WARN_BYTES:
             messages.append(f'[INDEX-FULL] {slug}: {INDEX} is {lines} lines / {size} bytes; Claude '
-                            'Code loads only the first 200 lines or 25KB.')
+                            'Code loads only the first 200 lines or 25KB. Ask Claude to trim this '
+                            'project\'s memory.')
     return new_local, new_hub, new_base, kept, messages
 
 
@@ -457,8 +459,7 @@ def git_busy(hub_root):
     git_dir = Path(_git(hub_root, 'rev-parse', '--absolute-git-dir').stdout.strip())
     if any((git_dir / n).exists() for n in
            ('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD')):
-        return ('[PULL-BLOCKED] a merge or rebase is open in the hub, so nothing was synced. '
-                'Finish or abort it; the next sync carries on.')
+        return '[PULL-BLOCKED] a merge or rebase is open in the hub, so nothing was synced.'
     return None
 
 
@@ -497,7 +498,7 @@ def pull_hub(hub_root, fetch=True):
         return [git_busy(hub_root)]
     branch = git_publish.current_branch(hub_root)
     if not branch:
-        return ['[OFFLINE] the hub is on a detached HEAD; synced with the copy on disk.']
+        return ['[PULL-BLOCKED] the hub is on a detached HEAD; synced with the copy on disk.']
     commit_store(hub_root)
     commit_store(hub_root, RESOURCES, 'shared resources')  # a merge refuses to run over these
     if fetch and _git(hub_root, 'fetch', 'origin').returncode != 0:
@@ -512,7 +513,7 @@ def pull_hub(hub_root, fetch=True):
     if not clashes or any(not c.startswith((STORE + '/', RESOURCES + '/')) for c in clashes):
         _git(hub_root, 'merge', '--abort')
         return [f'[PULL-BLOCKED] origin/{branch} could not be merged; synced with the copy on disk. '
-                'Pull the hub by hand. ' + (merge.stderr.strip() or merge.stdout.strip())]
+                + (merge.stderr.strip() or merge.stdout.strip())]
     messages = [resolve_clash(Path(hub_root), c, branch) for c in clashes]
     done = _git(hub_root, 'commit', '--no-edit')
     if done.returncode != 0:
@@ -537,6 +538,8 @@ def resolve_clash(hub_root, path, branch):
     if ours is None or theirs is None:  # edited on one side, deleted on the other
         write_text(hub_root / path, ours if theirs is None else theirs)
         note = f'[KEPT] {path}: deleted on one machine, edited on another; the edit is kept.'
+        if path.startswith(RESOURCES + '/'):
+            note += ' If it should be gone, ask Claude to remove it in the hub.'
     elif path.startswith(RESOURCES + '/'):
         merged = None if base is None else merge_lines(base, ours, theirs)
         if merged is not None:
@@ -547,8 +550,8 @@ def resolve_clash(hub_root, path, branch):
             saved = keep_older(hub_root / STORE, RESOURCES, Path(path).name, ours)
             _git(hub_root, 'add', '--', f'{STORE}/_conflicts')
             note = (f'[SHARED-CONFLICT] {path}: changed on two machines in the same place. The '
-                    f'version from GitHub is kept; this machine\'s is saved at {saved}. Redo that '
-                    'change on the current text.')
+                    f'version from GitHub is kept. Your version is saved at {saved}. Ask Claude to '
+                    'reapply your change.')
     elif Path(path).name == INDEX:
         names = {k[1] for t in (ours, theirs) for k, _ in index_items(t) if k[0] == 'entry'}
         write_text(hub_root / path,
@@ -669,12 +672,12 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
                     hub_root, slug, folder, shared_copy.followed_categories(hub_root, slug),
                     dry_run)
             except (OSError, ValueError, KeyError) as e:  # one project must not stop the rest
-                messages.append(f'[FAILED] {slug}: {e}')
+                messages.append(f'[FAILED] {slug}: {e}.{LOOK}')
         messages += release_disconnected(hub_root, host, projects, dry_run)
         try:
             messages += shared_copy.write_rules(hub_root, claude, dry_run)
         except (OSError, ValueError) as e:
-            messages.append(f'[FAILED] every-project file: {e}')
+            messages.append(f'[FAILED] always-loaded file: {e}.{LOOK}')
         if use_git and not dry_run:
             if not push:
                 commit_store(hub_root)
@@ -691,7 +694,8 @@ def release_project(hub_root, slug, folder, dry_run=False):
     messages = shared_copy.sync_copies(hub_root, slug, folder, [], dry_run)
     if not dry_run:
         state = Path(hub_root) / STORE / '.state'
-        for name in (f'{slug}.json', f'seen-{slug}', f'notices-{slug}.txt', f'carried-{slug}.txt'):
+        for name in (f'{slug}.json', f'seen-{slug}', f'notices-{slug}.txt', f'carried-{slug}.txt',
+                     f'own-{slug}.json'):
             (state / name).unlink(missing_ok=True)
     return messages
 
@@ -716,7 +720,7 @@ def release_disconnected(hub_root, host, skip=(), dry_run=False):
             elif not dry_run:
                 record.unlink()
         except (OSError, ValueError, KeyError) as e:
-            messages.append(f'[FAILED] {slug}: {e}')
+            messages.append(f'[FAILED] {slug}: {e}.{LOOK}')
     return messages
 
 
@@ -815,8 +819,10 @@ def publish_store(hub_root, host):
         return messages
     if result.kind == 'no-write-access':  # git_publish's advice is for the toolkit repo
         return messages + ['[NOT-PUSHED] no write access to the hub\'s remote (HTTP 403). The commit '
-                           'is kept on this machine; the next sync retries.']
-    return messages + [f'[NOT-PUSHED] {result}']
+                           'is kept on this machine; the next sync retries. If this repeats, ask Claude in a '
+                           'hub session.']
+    return messages + [f'[NOT-PUSHED] {result} Your change is saved on this machine. If this '
+                       'repeats, ask Claude in a hub session.']
 
 
 # ---------------------------------------------------------------------------------------------

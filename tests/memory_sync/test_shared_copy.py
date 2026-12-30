@@ -36,7 +36,7 @@ def setup(tmp):
     (one.hub / 'shared_resources' / 'seo.md').write_bytes(b'# SEO\r\n\r\nfirst\r\n')
     (one.hub / 'shared_resources' / 'other.md').write_text('other\n', encoding='utf-8')
     (one.hub / 'shared_resources' / 'all.md').write_text('always\n', encoding='utf-8')
-    catalog(one, ('seo', 'SEO', ''), ('other', 'Software', ''), ('all', 'Every project', ''))
+    catalog(one, ('seo', 'SEO', ''), ('other', 'Software', ''), ('all', 'Always loaded', ''))
     publish(one, 'resources')
     git(two.hub, 'pull', '-q')
     return one, two
@@ -71,7 +71,7 @@ def test(tmp):
           'name: tc_shared_seo\ndescription: "seo title: about seo"' in copy_of(one), copy_of(one))
     check('index line added', f'({COPY}) - about seo' in one.index(), one.index())
     check('unfollowed category not copied', not (one.folder / 'tc_shared_other.md').exists())
-    check('every project goes to rules, not memory',
+    check('always loaded goes to rules, not memory',
           'always' in (rules(one) or '') and not (one.folder / 'tc_shared_all.md').exists())
     check('copies stay out of the memory store',
           not (one.hub / 'memory' / 'proj' / COPY).exists()
@@ -110,10 +110,10 @@ def test(tmp):
     check('hand-edited rules file kept then replaced',
           'always' in rules(one) and has(messages, '[SHARED-CONFLICT]'), messages)
 
-    catalog(one, ('seo', 'SEO', 'Archived 2026-01-02'), ('all', 'Every project', 'Archived 2026-01-02'))
+    catalog(one, ('seo', 'SEO', 'Archived 2026-01-02'), ('all', 'Always loaded', 'Archived 2026-01-02'))
     messages = one.sync()
     check('archived entry removes copy and line', copy_of(one) is None and COPY not in one.index(), messages)
-    check('empty every-project set removes the file', rules(one) is None, messages)
+    check('empty always-loaded set removes the file', rules(one) is None, messages)
 
     catalog(one, ('seo', 'SEO', ''))
     one.sync()
@@ -154,7 +154,7 @@ def test_clashes(tmp):
     check('copy edit on the same line: pushed one stays, other saved',
           'two from one' in entry(two) and 'two from one' in copy_of(two)
           and saved and 'two from two' in saved[0].read_text()
-          and any('Redo your change' in m for m in messages), messages)
+          and any('reapply your change' in m for m in messages), messages)
     one.sync()
 
     entry(one, entry(one).replace('two from one', 'direct one'))

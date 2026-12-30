@@ -36,6 +36,8 @@ from config_lib import (get_shared_config, require_outer_dir, build_new_cmd_map,
                          fix_imports, sync_consumer_repo, ensure_local_read_rule,
                          HUB_POINTER_IMPORT_LINE)
 from registry_lib import parse_registry, host_path, reconcile_scope_floor
+import user_hook
+from memory_sync import claude_dir
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 # consumers\ lives one level above SHARED_ROOT (toolkit\).
@@ -120,6 +122,15 @@ def main():
     print(f"this host   : {this_host}")
     if args.dry_run:
         print("MODE        : DRY RUN (no files written)")
+
+    if not args.consumer:  # the hub's one hook outside any project
+        try:
+            message = user_hook.refresh(SHARED_ROOT, claude_dir(), config['python_launcher'],
+                                        args.dry_run)
+        except (OSError, ValueError) as e:
+            message = f'[warn] user-wide settings.json: {e}'
+        if message:
+            print(message)
 
     require_outer_dir(CONSUMERS_DIR, "relocating the registered consumers")
     files = sorted(CONSUMERS_DIR.glob('*.md'))

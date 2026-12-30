@@ -92,11 +92,11 @@ def write_utf8(path, content):
 
 
 def catalog_categories():
-    """{category: number of resources} a project can follow. "Every project" needs no choosing."""
+    """{category: number of resources} a project can follow. "Always loaded" needs no choosing."""
     found = shared_copy.entries(PROJECT_ROOT) or {}
     counts = {}
     for _, category, _ in found.values():
-        if category and category.casefold() != shared_copy.EVERY:
+        if category and category.casefold() != shared_copy.ALWAYS:
             counts[category] = counts.get(category, 0) + 1
     return counts
 

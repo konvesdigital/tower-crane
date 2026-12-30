@@ -132,7 +132,8 @@ explicit go-ahead before running.
 **Trigger: "remove" / "uninstall"** — reciprocal with `setup_machine`. Reverses this machine's
 setup entirely: disconnects every consumer connected here (this-only, so any other machine's own
 connection to the same consumer is untouched), sends the hub's memory a last time and removes the
-`~/.claude/rules/` file of "every project" shared resources, clears this machine's own gitignored state
+`~/.claude/rules/` file of "Always loaded" shared resources and the hook for it in the user-wide
+`~/.claude/settings.json`, clears this machine's own gitignored state
 (`config.local.json`, `.claude\settings.local.json`, `.claude\self_hooks_status.md`,
 `.claude\automation_state.json`, `.claude\skills\`), and removes the `origin` remote from **both**
 the outer hub repo and `toolkit\` — local-only and reversible (`git remote add origin <url>`
@@ -157,8 +158,9 @@ Tower Crane everywhere" already means.
 1. Every consumer that will be disconnected here, by name (or that none are connected).
 2. Both repos' `origin` will be removed (reversible).
 3. Memory and shared resources: a last sync runs first. Claude's memory notes stay on this machine.
-   Shared-resource copies leave the connected projects, and the "every project" file is removed;
-   the originals stay in the hub. What was already pushed stays on GitHub, history included.
+   Shared-resource copies leave the connected projects, and the "Always loaded" file and its
+   user-wide hook are removed (the small script that hook called, in `~/.claude/tower_crane/`, stays
+   for sessions still open); the originals stay in the hub. What was already pushed stays on GitHub, history included.
 4. This warning, as a fixed message every time, whatever the repos' actual state: "**Uninstall
    doesn't delete your files.** It disconnects this machine from Tower Crane and from the remote, so
    you can safely delete the hub's folders yourself afterward, like 'Safely Remove Hardware' before

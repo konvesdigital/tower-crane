@@ -19,6 +19,7 @@ A machine whose config.local.json says "memory_sync": false does nothing here.
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -44,6 +45,7 @@ ARRIVED = re.compile(r'\[SHARED-ARRIVED\] [^:]+: (.+)')
 TRANSIENT_TAGS = ('[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]')
 INSTRUCTION = 'Create and update memory files with the Write and Edit tools.'
 LOG_LIMIT = 100 * 1024
+RULES_ENTRY = re.compile(r'^<!-- .*shared_resources[\\/]([^\\/\n]+\.md) -->$', re.M)
 CONTEXT_LIMIT = 8000  # characters of arrived notes handed to Claude
 MARKER_DAYS = 7
 
@@ -108,7 +110,7 @@ def first_message(hub_root, session):
         return True
     state = state_file(hub_root, '')
     state.mkdir(parents=True, exist_ok=True)
-    for old in state.glob('session-*'):
+    for old in [*state.glob('session-*'), *state.glob('rules-*')]:
         if time.time() - old.stat().st_mtime > MARKER_DAYS * 86400:
             old.unlink(missing_ok=True)
     marker = marker_file(hub_root, session)
@@ -116,6 +118,120 @@ def first_message(hub_root, session):
         return False
     marker.touch()
     return True
+
+
+def rules_text(claude):
+    path = Path(claude) / 'rules' / shared_copy.RULES_FILE
+    return ms.read_text(path) if path.is_file() else ''
+
+
+def digest(text):
+    text = text.replace('\r\n', '\n').strip()
+    return hashlib.sha256(text.encode('utf-8', errors='surrogateescape')).hexdigest()
+
+
+def rules_parts(text):
+    """{entry file name: digest of its text} for each entry in an "Always loaded" file."""
+    pieces = RULES_ENTRY.split(text)
+    return {name: digest(body) for name, body in zip(pieces[1::2], pieces[2::2])}
+
+
+def session_file(hub_root, kind, session):
+    return state_file(hub_root, f'{kind}-{re.sub(r"[^A-Za-z0-9-]", "", session)}')
+
+
+def read_record(path):
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def write_record(path, record):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding='utf-8')
+
+
+def titles(hub_root):
+    """{entry file name: title}, archived ones included."""
+    path = Path(hub_root) / shared_copy.CATALOG
+    found = {}
+    for line in ms.read_text(path).splitlines() if path.is_file() else []:
+        cells = [x.strip() for x in line.strip().strip('|').split('|')]
+        if line.startswith('|') and len(cells) == 8:
+            found[cells[2].strip('`')] = cells[0]
+    return found
+
+
+def rules_news(hub_root, claude, session, before, start=False):
+    """(lines for the user, text for Claude) when the "Always loaded" file is not what this session
+    was last given, apart from changes this session made itself. `before` is what the file held
+    when this event began: what a starting session may have loaded."""
+    text = rules_text(claude)
+    now, seen, own = rules_parts(text), rules_parts(before), {}
+    if session:
+        record = session_file(hub_root, 'rules', session)
+        kept = None if start else read_record(record)
+        seen = seen if kept is None else kept
+        write_record(record, now)
+        own = read_record(session_file(hub_root, 'rules-own', session)) or {}
+    changed = [f for f in sorted(set(seen) | set(now))
+               if seen.get(f) != now.get(f) and not (f in own and own[f] == now.get(f))]
+    if not changed:
+        return [], ''
+    known = titles(hub_root)
+    groups = (('Newly added', [f for f in changed if f not in seen]),
+              ('Edited', [f for f in changed if f in seen and f in now]),
+              ('No longer apply', [f for f in changed if f not in now]))
+    detail = ' '.join(f'{label}: {", ".join(known.get(f, Path(f).stem) for f in files)}.'
+                      for label, files in groups if files)
+    line = (f'"Always loaded" shared resources were updated. {detail}' if now
+            else f'"Always loaded" shared resources were removed. {detail}')
+    path = Path(claude) / 'rules' / shared_copy.RULES_FILE
+    if not now:
+        context = ('No shared resources are "Always loaded" any more. Disregard any you loaded '
+                   f'from {path}.')
+    else:
+        context = (f'{path} changed after you may have loaded it. This replaces what you loaded:\n'
+                   + text)
+        if len(context) > CONTEXT_LIMIT:
+            context = (f'{path} changed after you may have loaded it. Read it again before relying '
+                       'on it.')
+    return [line], context
+
+
+def note_own(hub_root, slug, session, target, tool_input, folder):
+    """Remember what this session wrote to a shared resource, so it is not reported back to it.
+    `target` is a resource file in the hub or a copy of one. Edits made by shell commands are not
+    seen here and are reported like anyone's."""
+    name = Path(target).name
+    try:
+        body = ms.read_text(target)
+    except OSError:
+        return
+    if inside(target, folder):
+        name, body = name[len(shared_copy.PREFIX):], shared_copy.body_of(body)
+    mine, loaded = {}, {}
+    if name == 'CATALOG.md':  # which entries did this edit add to or take out of "Always loaded"?
+        wording = ' '.join(str(tool_input.get(k) or '') for k in ('content', 'old_string', 'new_string'))
+        for entry, (_, category, _) in (shared_copy.entries(hub_root) or {}).items():
+            if entry in wording and category.casefold() == shared_copy.ALWAYS:
+                mine[entry] = digest(ms.read_text(Path(hub_root) / ms.RESOURCES / entry))
+        if session:
+            was = read_record(session_file(hub_root, 'rules', session)) or {}
+            now = shared_copy.entries(hub_root) or {}
+            for entry in was:
+                if entry in wording and now.get(entry, ('', '', ''))[1].casefold() != shared_copy.ALWAYS:
+                    mine[entry] = None
+    else:
+        mine[name] = loaded[name] = digest(body)
+    if session and mine:
+        path = session_file(hub_root, 'rules-own', session)
+        write_record(path, {**(read_record(path) or {}), **mine})
+    if loaded:
+        path = state_file(hub_root, f'own-{slug}.json')
+        write_record(path, {**(read_record(path) or {}), **loaded})
 
 
 def said(prompt):
@@ -237,7 +353,14 @@ def resource_news(hub_root, slug, project):
     mark_seen(hub_root, slug)
     labels = {'updated': 'Updated shared resources in use here',
               'added': 'New shared resources, ready to use here'}
-    found = [item for item in found if item[2] in labels]  # nothing about ones not used here
+    own = read_record(state_file(hub_root, f'own-{slug}.json')) or {}
+
+    def mine(file):
+        path = Path(hub_root) / ms.RESOURCES / file
+        return file in own and path.is_file() and own[file] == digest(ms.read_text(path))
+
+    # nothing about ones not used here, or about this project's own writing
+    found = [item for item in found if item[2] in labels and not mine(item[1])]
     lines = [f'{label}: ' + ', '.join(n for n, _, w in found if w == what)
              for what, label in labels.items() if any(w == what for _, _, w in found)]
     if not lines:
@@ -253,7 +376,7 @@ def sync(hub_root, host, claude, slug, folder, label, **network):
     try:
         messages = ms.run_sync(hub_root, host, claude, {slug: folder}, **network)
     except Exception as e:  # noqa: BLE001 - the session still needs its watch list
-        messages = [f'[FAILED] {slug}: {type(e).__name__}: {e}']
+        messages = [f'[FAILED] {slug}: {type(e).__name__}: {e}.{ms.LOOK}']
     log(hub_root, f'{label} {slug} {time.time() - started:.1f}s {" | ".join(messages)}')
     record_carried(hub_root, slug, messages)
     return messages
@@ -286,13 +409,17 @@ def handle(event, hub_root, host, claude):
     if kind == 'PostToolUse':
         target = (event.get('tool_input') or {}).get('file_path') or ''
         name = inside(target, folder)
+        copy = bool(name) and shared_copy.is_copy(name)
+        if target and (copy or inside(target, Path(hub_root) / ms.RESOURCES)):
+            note_own(hub_root, slug, event.get('session_id'), target, event.get('tool_input') or {},
+                     folder)
         if not name or name == ms.INDEX or not name.endswith('.md'):
             return None
         response = event.get('tool_response')
         new = isinstance(response, dict) and response.get('type') == 'create'
         if shared_copy.is_copy(name):
             lines = [f'Shared resource updated: {name[len(shared_copy.PREFIX):-3]} (every project '
-                     'that receives it gets this)']
+                     'subscribing to it gets this)']
         else:
             lines = [f'Memory {"saved" if new else "updated"}: {name[:-3]}']
         waiting = take_notices(hub_root, slug)
@@ -302,13 +429,17 @@ def handle(event, hub_root, host, claude):
         return out
 
     if kind == 'UserPromptSubmit':
-        first = first_message(hub_root, event.get('session_id'))
+        session = event.get('session_id')
+        before = rules_text(claude)
+        first = first_message(hub_root, session)
         if not first and said(event.get('prompt')) != 'resume':  # `resume` always syncs
             lines, received, new_here = report_carried(hub_root, slug)
             lines += take_notices(hub_root, slug)
+            rule_lines, rule_context = rules_news(hub_root, claude, session, before)
             context = '\n\n'.join(filter(None, [arrived(folder, slug, received),
                                                  arrival_note(folder) if new_here else '',
-                                                 to_redo(lines)]))
+                                                 rule_context, to_redo(lines)]))
+            lines += rule_lines
             return reply(kind, lines, context)
         if is_quick_resume(event.get('prompt')):
             log(hub_root, f'{kind} {slug} quick resume: GitHub not asked')
@@ -321,14 +452,16 @@ def handle(event, hub_root, host, claude):
             waiting + [m for m in messages if m.startswith(NOTICE_TAGS)]))
         lines, received, new_here = report_carried(hub_root, slug)
         resource_lines, resource_context = resource_news(hub_root, slug, project)
-        lines += resource_lines
+        rule_lines, rule_context = rules_news(hub_root, claude, session, before)
+        lines += resource_lines + rule_lines
         if any(m.startswith('[OFFLINE]') for m in notices):
             notices.append('GitHub was not checked. Type `resume` to try again.')
         elif any(m.startswith('[PULL-BLOCKED]') for m in notices):
-            notices.append('Open a session in the hub to fix this.')
+            notices.append("Ask Claude in a hub session to check the hub's git state.")
         context = '\n\n'.join(filter(None, [arrived(folder, slug, received),
                                              arrival_note(folder) if new_here else '',
-                                             resource_context, to_redo(notices)]))
+                                             resource_context, rule_context,
+                                             to_redo(notices)]))
         return reply(kind, lines + notices, context)
 
     if kind == 'FileChanged':
@@ -353,6 +486,7 @@ def handle(event, hub_root, host, claude):
         marker_file(hub_root, event['session_id']).unlink(missing_ok=True)
     if not seen_file(hub_root, slug).is_file():
         mark_seen(hub_root, slug)
+    before = rules_text(claude)
     messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("source")}',
                     pull=False, push=False)
     waiting = take_notices(hub_root, slug)
@@ -368,11 +502,13 @@ def handle(event, hub_root, host, claude):
     watch = [str(folder)]
     if (Path(hub_root) / ms.RESOURCES).is_dir():
         watch.append(str(Path(hub_root) / ms.RESOURCES))
-    context = '\n\n'.join(filter(None, [INSTRUCTION, to_redo(notices)]))
+    rule_lines, rule_context = rules_news(hub_root, claude, event.get('session_id'), before,
+                                          start=event.get('source') != 'compact')
+    context = '\n\n'.join(filter(None, [INSTRUCTION, rule_context, to_redo(notices)]))
     out = {'hookSpecificOutput': dict(hookEventName=kind, watchPaths=watch,
                                       additionalContext=context)}
-    if notices:
-        out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices)
+    if notices or rule_lines:
+        out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices + rule_lines)
     return out
 
 
@@ -395,7 +531,7 @@ def main():
             out = dict(out or {})
             out['systemMessage'] = '\n'.join(filter(None, [notice, out.get('systemMessage')]))
     except Exception as e:  # noqa: BLE001 - report, never block
-        out = {'systemMessage': f'Memory sync failed: {type(e).__name__}: {e}'}
+        out = {'systemMessage': f'Memory sync failed: {type(e).__name__}: {e}.{ms.LOOK}'}
     if out:
         print(json.dumps(out))
     return 0
