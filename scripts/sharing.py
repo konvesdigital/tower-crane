@@ -8,6 +8,9 @@ a connected project follows, and shows what is in effect. Claude runs it; the us
   share --project SLUG --note NAME --to TARGET [--description TEXT] [--dry-run]
                                         TARGET: always | a category (a new one is created)
   follow | unfollow --project SLUG --category NAME
+  subject --project SLUG --category NAME --state on|off
+                                        whether the project is mainly about a category it follows;
+                                        Claude then consults it by default
   sync --project SLUG --state on|off    memory and shared-resource sync for one project
   core list | add FILE [--yes] | remove FILE
                                         core entries load in full in projects following their
@@ -107,7 +110,31 @@ def follow(hub_root, slug, name, on=True):
             raise Refused(f'No category named {name}. There are: {", ".join(categories(hub_root))}.')
         wanted.append(name)
     set_followed(hub_root, slug, wanted)
+    if not on:
+        _write_subjects(hub_root, slug, [n for n in shared_copy.subjects(hub_root, slug)
+                                         if n.casefold() != name.casefold()])
     return f'[{"FOLLOWING" if on else "UNFOLLOWED"}] {slug}: {name}'
+
+
+def _write_subjects(hub_root, slug, names):
+    path = registry_path(hub_root, slug)
+    raw = re.sub(r'^subject:.*\n', '', ms.read_text(path), flags=re.M)
+    if names:
+        raw, n = re.subn(r'^(name:.*\n)', lambda m: f'{m.group(1)}subject: {", ".join(names)}\n',
+                         raw, count=1, flags=re.M)
+        if not n:
+            raise Refused(f'{path.name} has no `name:` line to write after.')
+    ms.write_text(path, raw)
+
+
+def set_subject(hub_root, slug, name, on=True):
+    name = known_category(hub_root, name)
+    if on and name.casefold() not in {c.casefold() for c in
+                                      shared_copy.followed_categories(hub_root, slug)}:
+        raise Refused(f'{slug} does not follow {name}. Follow it first.')
+    names = [n for n in shared_copy.subjects(hub_root, slug) if n.casefold() != name.casefold()]
+    _write_subjects(hub_root, slug, names + ([name] if on else []))
+    return f'[SUBJECT {"SET" if on else "DROPPED"}] {slug}: {name}'
 
 
 def set_project_sync(hub_root, slug, on):
@@ -157,7 +184,18 @@ def _cell(text):
     return ' '.join(str(text).split()).replace('|', '/')
 
 
-def _declare_category(hub_root, category):
+def define_offer(hub_root, slug, name):
+    """A line telling Claude to offer the subject statement, when this category may define a
+    project and this one has not taken it as its subject."""
+    name = known_category(hub_root, name)
+    if (slug == ms.HUB_SLUG or not shared_copy.can_define(hub_root, name)
+            or name.casefold() in {n.casefold() for n in shared_copy.subjects(hub_root, slug)}):
+        return []
+    return [f'[CAN-DEFINE] {slug}: {name}. Show the user the statement and ask them to confirm it '
+            '(sharing.md, "Project-defining categories").']
+
+
+def _declare_category(hub_root, category, defines=False):
     """The catalog check wants every category listed under identity_eligible."""
     path = Path(hub_root) / ms.RESOURCES / RELATIONSHIPS
     if not path.is_file():
@@ -166,10 +204,11 @@ def _declare_category(hub_root, category):
     block = re.search(r'^identity_eligible:[ \t]*\n((?:[ \t]+.*\n)*)', text, re.M)
     if not block or re.search(rf'^[ \t]+{re.escape(category)}:', block.group(1), re.M):
         return
-    ms.write_text(path, text[:block.end()] + f'  {category}: false\n' + text[block.end():])
+    ms.write_text(path, text[:block.end()] + f'  {category}: {"true" if defines else "false"}\n' + text[block.end():])
 
 
-def share(hub_root, host, claude, slug, note, to, description=None, dry_run=False, use_git=True):
+def share(hub_root, host, claude, slug, note, to, description=None, dry_run=False, use_git=True,
+          defines=False):
     """Move one memory note into shared_resources\\. Returns messages."""
     hub_root = Path(hub_root)
     projects = ms.connected_projects(hub_root, host)
@@ -218,7 +257,7 @@ def share(hub_root, host, claude, slug, note, to, description=None, dry_run=Fals
         ms.write_text(catalog, f'{text}\n| {title} | reference | `{file}` | {category} |  | '
                                f'{description} | {_today()} |  |\n')
         if category != ALWAYS_NAME:
-            _declare_category(hub_root, category)
+            _declare_category(hub_root, category, defines)
         # The note now lives in the entry: take it out here and in the hub's copy, and forget it
         # in the record, so this is not mistaken for an accidental loss.
         source.unlink()
@@ -238,7 +277,13 @@ def share(hub_root, host, claude, slug, note, to, description=None, dry_run=Fals
 
     paths = [f'{ms.RESOURCES}', ms.STORE]
     if category != ALWAYS_NAME and slug != ms.HUB_SLUG:
+        followed_before = category.casefold() in {
+            c.casefold() for c in shared_copy.followed_categories(hub_root, slug)}
         messages.append(follow(hub_root, slug, category))
+        second = sum(c.casefold() == category.casefold()
+                     for _, c, _ in shared_copy.entries(hub_root).values()) == 2
+        if second or not followed_before:
+            messages += define_offer(hub_root, slug, category)
         paths.append(f'consumers/{slug}.md')
     elif category != ALWAYS_NAME:
         messages.append(f'[NOTE] the hub follows no category, so it no longer loads this.')
@@ -365,7 +410,9 @@ def show(hub_root, host, claude, config, only=None):
         copies = [n for n in files if shared_copy.is_copy(n)
                   and not n.startswith(shared_copy.LIST_PREFIX)]
         in_core = [f for f in core_files if f in found and found[f][1] in followed]
+        about = shared_copy.subjects(hub_root, slug)
         lines.append(f'{slug}: sync {state}; follows {", ".join(followed) or "no category"}; '
+                     f'{"subject: " + ", ".join(about) + "; " if about else ""}'
                      f'{len(notes)} own notes; {len(copies)} shared resources'
                      + (f'; core: {", ".join(in_core)}' if in_core else ''))
         if only:
@@ -421,19 +468,21 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='command', required=True)
-    for name in ('show', 'targets', 'share', 'follow', 'unfollow', 'sync', 'core', 'online-check',
+    for name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'core', 'online-check',
                  'memories', 'originals', 'cloud'):
         p = sub.add_parser(name)
-        if name in ('show', 'targets', 'share', 'follow', 'unfollow', 'sync', 'cloud'):
+        if name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'cloud'):
             p.add_argument('--project', required=name != 'show')
         if name == 'share':
             p.add_argument('--note', required=True)
             p.add_argument('--to', required=True)
             p.add_argument('--description')
             p.add_argument('--dry-run', action='store_true')
-        if name in ('follow', 'unfollow', 'online-check'):
+            p.add_argument('--defines', choices=('yes', 'no'), default='no',
+                           help='for a new category: whether it can define a project')
+        if name in ('follow', 'unfollow', 'subject', 'online-check'):
             p.add_argument('--category', required=True)
-        if name in ('sync', 'online-check'):
+        if name in ('subject', 'sync', 'online-check'):
             p.add_argument('--state', choices=('on', 'off'), required=True)
         if name == 'core':
             p.add_argument('action', choices=('list', 'add', 'remove'))
@@ -454,13 +503,22 @@ def main():
             if not ms.switched_on(config):
                 raise Refused('Sync is off on this machine.')
             lines = share(hub_root, host, claude, args.project, args.note, args.to,
-                          args.description, args.dry_run)
-        elif args.command in ('follow', 'unfollow', 'sync'):
+                          args.description, args.dry_run,
+                          defines=args.defines == 'yes')
+        elif args.command in ('follow', 'unfollow', 'subject', 'sync'):
             if args.command == 'sync':
                 set_project_sync(hub_root, args.project, args.state == 'on')
                 lines = [f'[{args.state.upper()}] sync for {args.project}']
+            elif args.command == 'subject':
+                lines = [set_subject(hub_root, args.project, args.category, args.state == 'on')]
+            elif args.command == 'follow':
+                before = {c.casefold() for c in
+                          shared_copy.followed_categories(hub_root, args.project)}
+                lines = [follow(hub_root, args.project, args.category)]
+                if args.category.casefold() not in before:
+                    lines += define_offer(hub_root, args.project, args.category)
             else:
-                lines = [follow(hub_root, args.project, args.category, args.command == 'follow')]
+                lines = [follow(hub_root, args.project, args.category, False)]
             projects = ms.connected_projects(hub_root, host)
             if args.project in projects and ms.switched_on(config):
                 folder = ms.memory_folder(projects[args.project], claude)

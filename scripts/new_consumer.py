@@ -104,17 +104,6 @@ def catalog_categories():
     return counts
 
 
-def category_skills(categories):
-    """The private skills whose frontmatter names one of these categories."""
-    wanted = {c.casefold() for c in categories}
-    names = []
-    for path in sorted(PRIVATE_SKILLS_DIR.glob('*/SKILL.md')):
-        m = re.search(r'^category:\s*(.+?)\s*$', path.read_text(encoding='utf-8'), re.M)
-        if m and m.group(1).casefold() in wanted:
-            names.append(path.parent.name)
-    return names
-
-
 def get_slug(name):
     s = name.lower().strip()
     s = re.sub(r'[^a-z0-9]+', '_', s)
@@ -254,6 +243,9 @@ def main():
                               "toolkit_private/templates/skills/<name>/SKILL.md (Track-1 skill). Default: none.")
     parser.add_argument('--categories', nargs='*', default=[],
                          help="Shared-resource categories a project not yet registered follows.")
+    parser.add_argument('--subject', nargs='*', default=[],
+                         help="Followed categories the project is mainly about; Claude consults "
+                              "those by default.")
     parser.add_argument('--list-categories', action='store_true',
                          help="List the shared-resource categories and exit.")
     parser.add_argument('--no-continuity', action='store_true',
@@ -284,7 +276,8 @@ def main():
 
     if args.list_categories:
         for name, count in sorted(catalog_categories().items()):
-            print(f"{name} ({count} resource(s))")
+            mark = ', can define a project' if shared_copy.can_define(PROJECT_ROOT, name) else ''
+            print(f"{name} ({count} resource(s){mark})")
         return
     if not args.target_path or not args.project_name:
         parser.error('--target-path and --project-name are required')
@@ -327,7 +320,11 @@ def main():
     if categories and (CONSUMERS_DIR / f"{slug}.md").exists():
         print("  note   already registered - its categories stay as recorded; --categories ignored.")
         categories = []
-    private_tools = list(dict.fromkeys(private_tools + category_skills(categories)))
+    subject = [known[c.casefold()] for c in args.subject if c.casefold() in known]
+    if len(subject) != len(args.subject) or not set(subject) <= set(categories):
+        if not (CONSUMERS_DIR / f"{slug}.md").exists():
+            raise RuntimeError("--subject names must also be given to --categories.")
+        subject = []
 
     private_tool_kinds = {}  # name -> 'hook' | 'skill'
     for t in private_tools:
@@ -801,11 +798,12 @@ def main():
         if categories:
             private_opted_in_yaml += '\nprivate_categories:\n' + '\n'.join(
                 f"  - category: {c}\n    since: {scaffold_date}" for c in categories)
+        subject_line = f"subject: {', '.join(subject)}\n" if subject else ""
         registry = f"""# {project_name}
 
 ```yaml
 name: {project_name}
-scope: {args.scope}
+{subject_line}scope: {args.scope}
 {remote_line}{hosts_yaml}
 owner: {config['identity']['git_user_name']}
 registered: {recovered_registered_date or scaffold_date}

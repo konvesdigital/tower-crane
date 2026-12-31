@@ -131,6 +131,50 @@ def test_core_and_check(tmp):
           and f'({s.COPY})' in one.index())
 
 
+def test_subject(tmp):
+    one, two, project = prepare(tmp)
+    path = project / sc.SUBJECT_FILE
+    run(one)
+    check('no subject, no file', not path.exists())
+    sharing.set_subject(one.hub, 'proj', 'seo')
+    run(one)
+    check('subject: statement generated', path.is_file()
+          and "This project's subject: SEO." in path.read_text())
+    sharing.set_project_sync(one.hub, 'proj', False)
+    run(one)
+    check('project off: statement gone', not path.exists())
+    sharing.set_project_sync(one.hub, 'proj', True)
+    run(one)
+    check('project on: statement back', path.is_file())
+    sharing.follow(one.hub, 'proj', 'SEO', False)
+    run(one)
+    check('unfollow drops the subject', not path.exists() and not sc.subjects(one.hub, 'proj'))
+    try:
+        sharing.set_subject(one.hub, 'proj', 'SEO')
+        check('subject needs a followed category', False)
+    except sharing.Refused:
+        check('subject needs a followed category', True)
+
+
+def test_define_offer(tmp):
+    one, two, project = prepare(tmp)
+    rel = one.hub / 'shared_resources' / 'resource_relationships.yaml'
+    rel.write_text('identity_eligible:\n  SEO: true\n', encoding='utf-8')
+    held = sum(c == 'SEO' for _, c, _ in sc.entries(one.hub).values())
+    check('one resource is too few to define', held > 1 or not sc.can_define(one.hub, 'SEO'))
+    catalog = one.hub / 'shared_resources' / 'CATALOG.md'
+    (one.hub / 'shared_resources' / 'more.md').write_text('# More\n', encoding='utf-8')
+    catalog.write_text(catalog.read_text(encoding='utf-8').rstrip('\n')
+                       + '\n| More | reference | `more.md` | SEO |  | d | 2026-01-01 |  |\n',
+                       encoding='utf-8')
+    check('eligible with two resources', sc.can_define(one.hub, 'SEO'))
+    check('offered', sharing.define_offer(one.hub, 'proj', 'seo')[0].startswith('[CAN-DEFINE]'))
+    sharing.set_subject(one.hub, 'proj', 'SEO')
+    check('not offered once set', not sharing.define_offer(one.hub, 'proj', 'SEO'))
+    rel.write_text('identity_eligible:\n  SEO: false\n', encoding='utf-8')
+    check('utility category never defines', not sc.can_define(one.hub, 'SEO'))
+
+
 def test_views(tmp):
     one, two, project = prepare(tmp)
     add_note(one)
@@ -148,6 +192,7 @@ def test_views(tmp):
 
 if __name__ == '__main__':
     for case in (test_share, test_share_always_and_paths, test_follow_and_off, test_core_and_check,
+                 test_subject, test_define_offer,
                  test_views):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             case(tmp)

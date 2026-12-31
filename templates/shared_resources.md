@@ -28,8 +28,8 @@ Status`). `Category`/`Tier` are optional metadata
 `shared_resources\resource_relationships.yaml`, holds typed edges between entries plus each
 Category's situational-tier circumstance definitions. See "Saving" and "Retrieval" below for how
 these get written and read; an entry with no Category is unaffected by any of this.
-Retrieval runs through the Category skills and the copies the memory sync puts in a project; there
-is no keyword hook.
+Retrieval runs through the copies the memory sync puts in a project (some projects also still hold
+older Category skills); there is no keyword hook.
 
 - **`reference`** — passive, read-on-demand domain knowledge (methodology, facts). Using one means
   reading it, or `@import`ing it if it's plain prose with no spaced paths.
@@ -163,33 +163,6 @@ organizational scheme applied on top of it.
    shared_resources/<the entry file>`** (path from the hub root) and fix every `[!]` line it prints
    by editing the entry, then re-run until it exits 0 — see "No absolute paths in an entry" below.
    Then finish with **propagate the write** (see below).
-7. **Coverage guarantee, then a precision offer — only when this entry has a Category.** Two
-   distinct things, not one:
-   - **This save is the Category's very first entry, of any kind** (`Primary`, or the first entry
-     of a brand-new situational Tier) — offer immediately, always deferrable like every offer in
-     this flow: build a generic **Category-level fallback skill** (`AGENTS.md`'s "new private
-     tool" procedure) whose trigger is deliberately broad ("use when doing any `[Category]` work")
-     and whose body reads the *whole Category's* live graph via the retrieval procedure below, not
-     just one Tier's. This is what guarantees autonomous coverage exists from this Category's very
-     first entry, before any Tier has had the chance to prove itself.
-   - **A situational Tier just reached its 2nd entry** (via a new save or a merge) — *now* offer,
-     always deferrable, to split a narrower Tier-scoped skill out of the fallback: a better-tuned
-     trigger, a smaller live-read scope. This is a precision upgrade layered on the fallback that
-     already covers this Tier, never the entry's first route to being surfaced — declining it
-     changes nothing observable.
-   - Below the 2-entry mark, with the fallback already in place, say nothing further — no
-     automation debt implied.
-   - Either skill is built to read its scope's anchor entry and graph neighbors *live* from
-     `CATALOG.md`/`resource_relationships.yaml` (see "Retrieval" below), never hardcoded — so
-     building the fallback at entry #1, or a Tier-scoped skill at its 2-entry mark, automatically
-     covers every entry that already existed, no separate backfill.
-8. **Propagate the new skill to subscribed consumers, right then** — once a skill from step 7 is
-   actually built, check `consumers\*.md` for every project whose `private_categories:` list
-   already names this Category and offer to push it to each of them immediately, in this same
-   session, rather than leaving it to chance that a project happens to run its own `update` soon.
-   Still confirmed per push. Declining for a given consumer doesn't remove its subscription — that
-   consumer's own next `update` scan surfaces the gap again on its own.
-
 **If the entry is a `tool`, or a `reference` whose real content is a pointer to something kept
 outside `shared_resources\` (not copied into the entry file itself)** — never write a flat target
 path. Instead give the entry a `**Hosts:**` block, keyed by this machine's own `host_id` (read it
@@ -312,7 +285,7 @@ unresolved `## Broadcast` section:
 
 ### Retrieval — one canonical procedure, every domain skill routes through it
 
-A Category-level fallback skill or Tier-scoped skill (built via Saving's step 7 above) never
+A Category-level fallback skill or Tier-scoped skill (from before the memory copies) never
 hardcodes which entries exist — it routes through this procedure, live, every time it fires. This
 is what a flat "read this whole file in full" instruction (a single monolithic index file naming
 every entry) couldn't guarantee: that instruction was easy for a session to satisfy from memory

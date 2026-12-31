@@ -37,6 +37,7 @@ SOURCE_LINE = 'Shared resource (Tower Crane):'
 CATALOG = f'{ms.RESOURCES}/CATALOG.md'
 SETTINGS = f'{ms.RESOURCES}/settings.json'
 CORE_FILE = '.claude/rules/tc_core_shared_resources.md'
+SUBJECT_FILE = '.claude/rules/tc_project_subject.md'
 CHECK_LINE = (' Check its claims against current online sources when you use it; change nothing '
               'without approval.')
 _COPY_HEADER = re.compile(r'^---\nname: ' + PREFIX + r'.*?\n---[ \t]*(?:\n|\Z)', re.M | re.S)
@@ -127,6 +128,53 @@ def write_core(project, parts, dry_run=False):
     if not dry_run and (not path.is_file() or ms.read_text(path) != text):
         ms.write_text(path, text)
         _exclude(project, CORE_FILE)
+
+
+def subjects(hub_root, slug):
+    """The categories a project's registry entry names as its subject (`subject: A, B`)."""
+    try:
+        text = ms.read_text(Path(hub_root) / 'consumers' / f'{slug}.md')
+    except OSError:
+        return []
+    m = re.search(r'^subject:[ \t]*(.*?)[ \t]*$', text, re.M)
+    return [n.strip() for n in m.group(1).split(',') if n.strip()] if m else []
+
+
+def can_define(hub_root, category):
+    """Whether a category may define a project: marked so when it was created, and holding more
+    than one resource."""
+    try:
+        text = ms.read_text(Path(hub_root) / ms.RESOURCES / 'resource_relationships.yaml')
+    except OSError:
+        return False
+    block = re.search(r'^identity_eligible:[ \t]*\n((?:[ \t]+.*\n?)*)', text, re.M)
+    if not block or not re.search(rf'^[ \t]+{re.escape(category)}:[ \t]*true\b', block.group(1),
+                                  re.M | re.I):
+        return False
+    held = [f for f, (_, c, _) in (entries(hub_root) or {}).items()
+            if c.casefold() == category.casefold()]
+    return len(held) > 1
+
+
+def write_subject(project, names, dry_run=False):
+    """Tell Claude what the project is about, so it opens that category's resources without first
+    judging whether a question calls for them. Gone when there is no subject."""
+    path = Path(project) / SUBJECT_FILE
+    if not names:
+        if path.is_file() and not dry_run:
+            path.unlink()
+        return
+    text = '\n'.join(
+        f"**This project's subject: {n}.** Unless a question is plainly about something else, it "
+        f'is\n{"an" if n[0].upper() in "AEFHILMNORSX" else "a"} {n} question. Before gathering '
+        f'other information or answering, open the {n} shared resources that fit\nit, using your '
+        'memory index to find them (the `tc_shared_` files). Make this your default action:\n'
+        "don't first judge whether the question is relevant enough to check. The only choice is "
+        'which files\nto open, and when unsure, open it. When a decision rests on a point none of '
+        'them covers, say so.\n' for n in names)
+    if not dry_run and (not path.is_file() or ms.read_text(path) != text):
+        ms.write_text(path, text)
+        _exclude(project, SUBJECT_FILE)
 
 
 def entries(hub_root):
@@ -363,6 +411,8 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None)
         ms.apply_folder(folder, have, after)
         if project:
             write_core(project, core_parts)
+            write_subject(project, [n for n in subjects(hub_root, slug)
+                                    if n.casefold() in followed], dry_run)
         # A MEMORY.md that changed since it was read gets its lines on the next run.
         if new_index != index:
             ms.apply_folder(folder, {ms.INDEX: index} if index_path.is_file() else {},

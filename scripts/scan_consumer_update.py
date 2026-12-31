@@ -266,6 +266,10 @@ def scan_private(cfg, state, project_root):
                     'detail': f'toolkit_private/templates/skills/{name}/SKILL.md',
                     'skill_category': skill_category,
                     'subscribed': skill_category is not None and skill_category in subscribed_categories}
+            # A category skill is no longer offered to a project that lacks it: the category's
+            # resources now arrive as memory copies. A project holding one keeps it current.
+            if skill_category and name not in state['have_skills'] and name not in opted_names:
+                continue
             if name in state['have_skills']:
                 if _skill_current(project_root, name, canon_path):
                     continue

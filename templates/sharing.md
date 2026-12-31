@@ -13,17 +13,33 @@ have it too)`. This is the usual way a shared resource is made.
 2. A shared resource is true in every project that receives it. Reword anything true of this
    project alone: state the principle, then how it applies, with its limits. Keep the user's words
    quoted and show the change before sharing.
-3. `share --project <slug> --note <name> --to <target>`. The note moves into the shared resource, so
+3. For a new category, ask: "Should resources in <category> be able to define what a project is
+   about, or is it a utility or occasional category?" Pass the answer as `--defines yes` or `no`.
+4. `share --project <slug> --note <name> --to <target>`. The note moves into the shared resource, so
    it is stored once; the project follows that category and gets it back as a copy.
 
 A path on this machine cannot go in a shared entry. For a script or folder, or for a workflow habit
 saved without a memory note, save it with `shared_resources.md`'s "Saving".
+
+### Project-defining categories
+On a `[CAN-DEFINE]` line, or when connecting a project to such a category, show this and ask the
+user to confirm it, with their category's name:
+
+> **This project's subject: <category>.** Unless a question is plainly about something else, it is a
+> <category> question. Before gathering other information or answering, open the <category> shared
+> resources that fit it, using your memory index to find them (the `tc_shared_` files). Make this
+> your default action: don't first judge whether the question is relevant enough to check. The only
+> choice is which files to open, and when unsure, open it. When a decision rests on a point none of
+> them covers, say so.
+
+Yes: `subject --project <slug> --category <category> --state on`. No: leave it; do nothing more.
 
 ### What a project receives
 | The user wants | Command |
 |---|---|
 | to see what is in effect | `show`, or `show --project <slug>` for names |
 | a category added or dropped here | `follow` / `unfollow --project <slug> --category <name>` |
+| Claude to treat the project as being about a category it follows (or stop) | `subject --project <slug> --category <name> --state on` (`off`) |
 | sync off (or on) for one project | `sync --project <slug> --state off` |
 | sync off (or on) for this machine | `toolkit/scripts/memory_sync.py --off` / `--on` |
 | an entry always loaded in full where its category is followed | `core add <file>` to preview, then `--yes` |

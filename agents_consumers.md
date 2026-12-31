@@ -100,8 +100,9 @@ still on disk is reported for deletion.
 1. Run `toolkit/scripts/new_consumer.py --list-categories`. No categories → skip the rest.
 2. Read the project's own `CLAUDE.md` and `README.md`, if any, and ask which categories apply,
    suggesting those the files point to. None is a valid answer.
-3. Pass the answer as `--categories <names>` on the `new_consumer.py` run. It records the
-   subscription and installs those categories' private skills.
+3. For each chosen category marked "can define a project", show its statement and ask the user to
+   confirm it (`templates\sharing.md`, "Project-defining categories").
+4. Pass the answers as `--categories <names>` and `--subject <names>` on the `new_consumer.py` run.
 
 **Memory sync.** Every project not yet in the registry gets `memory_sync_hook`, even when
 `--tools` lists other tools. Tell the user before the run: this project's Claude memory and the
