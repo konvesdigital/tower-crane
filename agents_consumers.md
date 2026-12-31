@@ -109,7 +109,9 @@ still on disk is reported for deletion.
 `--tools` lists other tools. Tell the user before the run: this project's Claude memory and the
 shared resources it follows will travel through the hub's private remote to their other machines,
 what is pushed stays in that repo's git history, and they can leave the project out
-(`--no-memory-sync`). A registered project keeps what its registry entry records.
+(`--no-memory-sync`). A registered project keeps what its registry entry records. After the run,
+report sync from `toolkit/scripts/sharing.py show --project <slug>`: on, off on this machine, not
+installed, or broken.
 
 Either path: run `toolkit/scripts/check_tower_crane.py` to confirm the consumer validates clean.
 
@@ -129,6 +131,10 @@ Two things are required to run it — ask for whichever isn't already stated in 
 1. **Which consumer.** Identify from the registry (`consumers\<slug>.md`) — never infer from a Next
    Up/Work Log entry or other conversational context.
 2. **Which mode.** This machine only, every other machine (keep this one), or everywhere.
+
+First run `toolkit/scripts/sharing.py show --project <slug>`. If it lists core entries, say they
+stop loading there, and that the user may first have that project save the ones they want as
+ordinary memories.
 
 State the consumer, mode, and target host(s) back to the user, plus the reversibility note — no
 dedicated undo, but running `"connect project"` again on the same path re-registers or host-merges
@@ -161,7 +167,9 @@ Deleting the actual GitHub repos, if ever wanted, is a separate decision outside
 scope entirely — running `"uninstall"` on every machine that has this hub is what "stopped using
 Tower Crane everywhere" already means.
 
-**Before running:** say all of the following, then stop and wait for the user's reply.
+**Before running:** run `toolkit/scripts/sharing.py originals`, show its list so the user can copy
+anything they want before deleting the folder (core entries stop loading in every project), then say
+all of the following, and stop and wait for the user's reply.
 1. Every consumer that will be disconnected here, by name (or that none are connected).
 2. Both repos' `origin` will be removed (reversible).
 3. Memory and shared resources: a last sync runs first. Claude's memory notes stay on this machine.

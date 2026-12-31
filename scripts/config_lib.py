@@ -416,8 +416,8 @@ def get_dispatch_optin(optin_path, tool_name, config):
     with open(optin_path, 'r', encoding='utf-8') as f:
         optin = json.load(f)
     command = (
-        'L=$(grep \'^python_launcher:\' "$CLAUDE_PROJECT_DIR/' + HUB_POINTER_RELPATH + '" | '
-        'sed \'s/^python_launcher: *//\'); "$L" "$CLAUDE_PROJECT_DIR/' + HUB_DISPATCH_RELPATH
+        'L=$(grep \'^python_launcher:\' "$CLAUDE_PROJECT_DIR/' + HUB_POINTER_RELPATH + '" 2>/dev/null | '
+        'sed \'s/^python_launcher: *//\'); [ -z "$L" ] || "$L" "$CLAUDE_PROJECT_DIR/' + HUB_DISPATCH_RELPATH
         + '" ' + tool_name
     )
     if 'hooks' in optin:

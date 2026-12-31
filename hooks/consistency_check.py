@@ -309,16 +309,24 @@ def check_file(path):
                 continue  # CLI-flag literal, e.g. '--zip' - not a key/column name
             if val.startswith("__") and val.endswith("__"):
                 continue  # dunder sentinel, e.g. '__main__' - not a key/column name
-            # Normalise: lowercase, remove underscores/hyphens for fuzzy match
-            normalised = val.lower().replace("_", "").replace("-", "")
+            # Normalise: lowercase, remove inner underscores/hyphens for fuzzy match. A leading
+            # or trailing one marks a different name ('_hub' beside 'hub'), so it is kept.
+            bare = val.strip("_-")
+            lead = val[:len(val) - len(val.lstrip("_-"))]
+            tail = val[len(val.rstrip("_-")):]
+            normalised = lead + bare.lower().replace("_", "").replace("-", "") + tail
             string_literals[normalised].append((val, node.lineno))
 
     for normalised, occurrences in string_literals.items():
         unique_forms = list({v for v, _ in occurrences})
         if len(unique_forms) > 1:
             lines_list = sorted({ln for _, ln in occurrences})
+            # Capitals alone or separators alone is drift. Both at once is usually two naming
+            # conventions in outside interfaces ('hook_event_name', 'hookEventName'): warn.
+            capitals_only = len({v.lower() for v in unique_forms}) == 1
+            separators_only = len({v.replace("_", "").replace("-", "") for v in unique_forms}) == 1
             findings.append({
-                "severity": "CERTAIN_FAILURE",
+                "severity": "CERTAIN_FAILURE" if capitals_only or separators_only else "WARNING",
                 "lines": ", ".join(str(l) for l in lines_list),
                 "issue": f"String key/column used under {len(unique_forms)} different spellings: {unique_forms}",
                 "example": f"Forms found: {unique_forms} - likely the same column referenced inconsistently"

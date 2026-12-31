@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Tests for scripts/sharing.py and what it switches, on two temporary machines.
+Run: <python_launcher> tests/memory_sync/test_sharing.py  (exit 0 = all pass)."""
+
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_shared_copy as s  # noqa: E402
+import sharing  # noqa: E402
+
+ms, sc, check, has, git = s.ms, s.sc, s.check, s.has, s.git
+NOTE = '---\nname: nofollow-rule\ndescription: "nofollow links still count"\nmetadata:\n  type: feedback\n---\n\nThe user said: "count them".\n'
+
+
+def prepare(tmp):
+    """Two machines with the project `proj`, which follows SEO, registered on both."""
+    one, two = s.setup(tmp)
+    project = Path(tmp) / 'proj-folder'
+    project.mkdir()
+    registry = ('# P\n\n```yaml\nname: P\nhosts:\n  ONE:\n    path: ' + project.as_posix()
+                + '\n  TWO:\n    path: ' + project.as_posix()
+                + '\nprivate_categories:\n  - category: SEO\n    since: 2026-01-01\n```\n')
+    for machine, name in ((one, 'ONE'), (two, 'TWO')):
+        machine.folder = ms.memory_folder(project, machine.claude)
+        machine.folder.mkdir(parents=True, exist_ok=True)
+    (one.hub / 'consumers' / 'proj.md').write_text(registry, encoding='utf-8')
+    s.publish(one, 'register')
+    git(two.hub, 'pull', '-q')
+    return one, two, project
+
+
+def run(machine):
+    return ms.run_sync(machine.hub, machine.host, machine.claude, {'proj': machine.folder})
+
+
+def add_note(machine, name='nofollow-rule'):
+    (machine.folder / f'{name}.md').write_text(NOTE.replace('nofollow-rule', name), encoding='utf-8')
+    with open(machine.folder / ms.INDEX, 'a', encoding='utf-8') as f:
+        f.write(f'- [Nofollow rule]({name}.md) - nofollow links still count\n')
+
+
+def refused(call):
+    try:
+        call()
+    except sharing.Refused as e:
+        return str(e)
+    return ''
+
+
+def test_share(tmp):
+    one, two, project = prepare(tmp)
+    add_note(one)
+    run(one)
+    run(two)
+    check('before: the other machine has the note', (two.folder / 'nofollow-rule.md').is_file())
+    share = lambda **kw: sharing.share(one.hub, one.host, one.claude, 'proj', 'nofollow-rule',
+                                       'Design', **kw)
+    check('dry run changes nothing', share(dry_run=True) and (one.folder / 'nofollow-rule.md').is_file())
+    messages = share()
+    entry = one.hub / 'shared_resources' / 'nofollow_rule.md'
+    check('the entry holds the note', entry.is_file() and 'count them' in entry.read_text(), messages)
+    check('the note is stored once', not (one.folder / 'nofollow-rule.md').exists()
+          and not (one.hub / 'memory' / 'proj' / 'nofollow-rule.md').exists()
+          and '(nofollow-rule.md)' not in one.index(), one.index())
+    check('the project follows the new category and gets the copy',
+          (one.folder / 'tc_shared_nofollow_rule.md').is_file()
+          and 'category: Design' in (one.hub / 'consumers' / 'proj.md').read_text(), messages)
+    run(two)
+    check('the other machine swaps the note for the copy',
+          not (two.folder / 'nofollow-rule.md').exists()
+          and (two.folder / 'tc_shared_nofollow_rule.md').is_file(), two.index())
+    check('a second share of the same name is refused', 'no memory note' in refused(share))
+
+
+def test_share_always_and_paths(tmp):
+    one, two, project = prepare(tmp)
+    add_note(one)
+    run(one)
+    sharing.share(one.hub, one.host, one.claude, 'proj', 'nofollow-rule', 'always')
+    check('"always" reaches the rules file', 'count them' in (s.rules(one) or ''), s.rules(one))
+    check('and no memory copy', not (one.folder / 'tc_shared_nofollow_rule.md').exists())
+    add_note(one, 'with-path')
+    note = one.folder / 'with-path.md'
+    note.write_text(note.read_text() + 'See C:\\Users\\someone\\x.py\n', encoding='utf-8')
+    why = refused(lambda: sharing.share(one.hub, one.host, one.claude, 'proj', 'with-path', 'SEO'))
+    check('a note naming a local path is refused and kept', 'path' in why and note.is_file(), why)
+
+
+def test_follow_and_off(tmp):
+    one, two, project = prepare(tmp)
+    add_note(one)
+    run(one)
+    sharing.follow(one.hub, 'proj', 'software')
+    run(one)
+    check('follow adds that category', (one.folder / 'tc_shared_other.md').is_file())
+    sharing.follow(one.hub, 'proj', 'SEO', on=False)
+    run(one)
+    check('unfollow removes its copies', not (one.folder / s.COPY).exists()
+          and (one.folder / 'tc_shared_other.md').is_file())
+    sharing.set_project_sync(one.hub, 'proj', False)
+    run(one)
+    check('project off: copies and header lines gone, note kept',
+          not (one.folder / 'tc_shared_other.md').exists()
+          and 'tc_saved' not in (one.folder / 'nofollow-rule.md').read_text(), one.index())
+    check('project off: nothing more to do', run(one) == [] or not has(run(one), '[SHARED'))
+    sharing.set_project_sync(one.hub, 'proj', True)
+    run(one)
+    check('project on again', (one.folder / 'tc_shared_other.md').is_file())
+
+
+def test_core_and_check(tmp):
+    one, two, project = prepare(tmp)
+    run(one)
+    preview = sharing.core(one.hub, 'add', 'seo.md')
+    check('core: preview writes nothing', not sc.settings(one.hub), preview)
+    sharing.core(one.hub, 'add', 'seo.md', yes=True)
+    run(one)
+    core_file = project / sc.CORE_FILE
+    check('core: loaded in full', core_file.is_file() and 'first' in core_file.read_text())
+    check('core: no index line, copy kept', f'({s.COPY})' not in one.index()
+          and (one.folder / s.COPY).is_file(), one.index())
+    sharing.online_check(one.hub, 'seo', True)
+    run(one)
+    check('online check is noted on the copy', 'current online sources' in s.copy_of(one))
+    check('and never reaches the entry', b'online sources' not in s.source(one))
+    sharing.core(one.hub, 'remove', 'seo.md')
+    run(one)
+    check('core removed: back to an index line', not core_file.exists()
+          and f'({s.COPY})' in one.index())
+
+
+def test_views(tmp):
+    one, two, project = prepare(tmp)
+    add_note(one)
+    run(one)
+    out = sharing.show(one.hub, one.host, one.claude, {}, 'proj')
+    check('show names what is in effect', any('follows SEO' in x for x in out)
+          and any('seo title' in x for x in out), out)
+    other = one.hub / 'memory' / 'else'
+    other.mkdir(parents=True)
+    (other / 'nofollow-rule.md').write_text(NOTE, encoding='utf-8')
+    found = sharing.memories(one.hub, one.host, one.claude)
+    check('memories: likely repeats are marked', any(x.startswith('[SIMILAR]') for x in found), found)
+    check('originals lists each resource', any('seo.md' in x for x in sharing.originals(one.hub)))
+
+
+if __name__ == '__main__':
+    for case in (test_share, test_share_always_and_paths, test_follow_and_off, test_core_and_check,
+                 test_views):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            case(tmp)
+    print(f'{len(s.t.FAILS)} failure(s)')
+    sys.exit(1 if s.t.FAILS else 0)

@@ -135,7 +135,7 @@ operator moves or modifies these files, the steps that read them break and repor
      `--enable-defaults`; `[SELF-USE-STALE]`: a `.claude\settings.local.json` hook runs a retired script
      (blocks every prompt if `UserPromptSubmit`), offer `--remove-stale`. Silent → say nothing.
    - `ticket_scan.py` (the scan step 5 acts on) — its "other OPEN tickets" list is the
-     authoritative open set; report that list as the open tickets.
+     authoritative open set; report that list as the open tickets (`[CLOSED-FOLLOWUP]`: a finding too).
    - `[LAUNCHER-STALE]` (printed before check 1): `python_launcher` in `config.local.json` no longer
      runs; offer the `--reset-launcher` command it prints. Absent → say nothing.
    - `check_hub_identity_import.py` — `[NO-IDENTITY-IMPORT]` / `[NO-HUB-CAPABILITIES-IMPORT]`: the

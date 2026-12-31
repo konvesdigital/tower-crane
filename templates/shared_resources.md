@@ -73,6 +73,14 @@ conversation returns to ordinary project-local framing once it resolves — unli
 
 ### Saving — the narrow write exception
 
+The usual way to make a shared resource is "share it" at a memory save (`sharing.md`, beside this
+file, which also covers following a category and seeing what is in effect). Use the flow below for
+a tool entry, an insight, or a save with no memory note behind it.
+
+A project that follows a category already holds its entries as `tc_shared_` memory files. To drop
+one, stop following the category, or archive or remove the entry in the hub: deleting the copy only
+brings it back. That includes insights in a followed category, which therefore surface on their own.
+
 A project's session may write **directly into `shared_resources\`** — one new entry file plus one
 new line in `CATALOG.md` — with no ticket, no round-trip, no separate hub session. This is the
 **only** write a consuming project may make outside its own project folder; everything else at the
@@ -85,15 +93,10 @@ formality:
 - **Names a private project or client** (check it against the hub's own `consumers\*.md`
   registry, or it's plainly project-specific either way) → save it into `shared_resources\`. It
   structurally cannot go anywhere else — never offer to route it into `toolkit\`.
-- **Requests a change to Claude's own deterministic behavior** — a hook, a script, a workflow
-  convention, not domain knowledge — → this is **not** `shared_resources\` content either way, but
-  where it actually goes depends on whether it's generic: content that should apply the same way
-  for anyone points at the ticket system instead (`templates\filing.md`'s `Type: proposal` ticket,
-  or an ordinary bug ticket); content that's genuinely project/client-specific goes to
-  `toolkit_private\` instead, built directly in a hub session (`AGENTS.md`'s "new private tool") —
-  no ticket, no genericity requirement, since it never leaves that machine. If this same content
-  already lives in `shared_resources\` and has proven itself broadly, see filing.md's graduation
-  path instead of re-filing from scratch.
+- **Asks for a change to how a tool behaves** (a hook or script) → that is not a shared resource:
+  a generic change goes to the ticket system (`templates\\filing.md`), a project-specific tool to
+  `toolkit_private\\`. A rule or habit Claude should follow, workflow conventions included, is
+  ordinary shared-resource content.
 - **Neither is obvious** → ask before saving.
 
 Then work through the rest of this flow — never another design interview, fast in the moment

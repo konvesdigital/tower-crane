@@ -271,7 +271,12 @@ def publish(repo, message=None, paths=None, stage_tracked=False, include=None, g
 
     # A purely scoped call (paths only) looks at and commits ONLY those paths, so something the
     # user pre-staged elsewhere in the repo is never swept into a tool-authored commit.
-    scope = addable if (paths is not None and not stage_tracked and not include) else None
+    # A deletion already staged (`git rm`) is in neither listing above: nothing to add, but it
+    # is part of what these paths commit.
+    gone = (_git(repo, ['diff', '--cached', '--name-only', '-z', '--diff-filter=D', '--']
+                 + list(paths)).stdout.split('\0') if paths else [])
+    scope = (sorted(set(addable) | set(filter(None, gone)))
+             if (paths is not None and not stage_tracked and not include) else None)
     staged = has_staged(repo, scope)
     origin = has_origin(repo, remote)
     branch = current_branch(repo)

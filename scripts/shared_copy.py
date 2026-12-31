@@ -27,14 +27,76 @@ from pathlib import Path
 import memory_sync as ms
 
 PREFIX = 'tc_shared_'
+LIST_PREFIX = PREFIX + 'list_'
 ALWAYS = 'always loaded'
 RULES_FILE = 'tower_crane_always_loaded.md'
 SOURCE_LINE = 'Shared resource (Tower Crane):'
 CATALOG = f'{ms.RESOURCES}/CATALOG.md'
+SETTINGS = f'{ms.RESOURCES}/settings.json'
+CORE_FILE = '.claude/rules/tc_core_shared_resources.md'
+CHECK_LINE = (' Check its claims against current online sources when you use it; change nothing '
+              'without approval.')
+_COPY_HEADER = re.compile(r'^---\nname: ' + PREFIX + r'.*?\n---[ \t]*(?:\n|\Z)', re.M | re.S)
+_SOURCE_BLOCK = re.compile(r'^' + re.escape(SOURCE_LINE) + r'[^\n]*(?:\n\n?|\Z)', re.M)
+
+
+def set_description(hub_root, file, description):
+    """Put `description` in the catalog row of `file`. True when a row changed."""
+    path = Path(hub_root) / CATALOG
+    data = path.read_bytes()
+    text = data.decode('utf-8', errors='surrogateescape')
+    cell = ' '.join(description.split()).replace('|', '/')
+    lines = text.split('\n')
+    for i, line in enumerate(lines):
+        cells = line.rstrip('\r').strip().strip('|').split('|')
+        if line.startswith('|') and len(cells) == 8 and cells[2].strip().strip('`') == file:
+            cells[5] = f' {cell} '
+            lines[i] = '|' + '|'.join(cells) + '|' + ('\r' if line.endswith('\r') else '')
+            path.write_bytes('\n'.join(lines).encode('utf-8', errors='surrogateescape'))
+            return True
+    return False
 
 
 def is_copy(name):
     return name.startswith(PREFIX)
+
+
+def settings(hub_root):
+    """{"core": [entry file], "checked_online": [category]}; {} when there is no settings file."""
+    try:
+        data = json.loads((Path(hub_root) / SETTINGS).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_settings(hub_root, data):
+    ms.write_text(Path(hub_root) / SETTINGS, json.dumps(data, indent=2) + '\n')
+
+
+def _exclude(project, pattern):
+    """Keep a generated file out of the project's git, without editing its tracked ignore file."""
+    info = Path(project) / '.git' / 'info'
+    if not (Path(project) / '.git').is_dir():
+        return
+    path = info / 'exclude'
+    text = ms.read_text(path) if path.is_file() else ''
+    if pattern not in text.split('\n'):
+        ms.write_text(path, text.rstrip('\n') + ('\n' if text else '') + pattern + '\n')
+
+
+def write_core(project, parts, dry_run=False):
+    """The project's core entries, in the folder Claude Code loads in full."""
+    path = Path(project) / CORE_FILE
+    if not parts:
+        if path.is_file() and not dry_run:
+            path.unlink()
+        return
+    text = ('# Core shared resources (Tower Crane)\n\nThese apply to almost every task here. '
+            'Generated: to change one, edit its copy in memory or ask.\n\n' + '\n\n'.join(parts) + '\n')
+    if not dry_run and (not path.is_file() or ms.read_text(path) != text):
+        ms.write_text(path, text)
+        _exclude(project, CORE_FILE)
 
 
 def entries(hub_root):
@@ -55,24 +117,38 @@ def entries(hub_root):
     return found
 
 
-def render(hub_root, file, title, description, body):
+def render(hub_root, file, title, description, body, check=False):
     source = Path(hub_root) / ms.RESOURCES / file
     return (f'---\nname: {PREFIX}{Path(file).stem}\n'
             f'description: {json.dumps(f"{title}: {description}", ensure_ascii=False)}\n'
             'metadata:\n  type: reference\n---\n\n'
             f'{SOURCE_LINE} a copy of {source}. Editing this file changes it for every project '
-            f'that receives it. Other `{ms.RESOURCES}\\` paths below are under {hub_root}.\n\n'
+            f'that receives it. Other `{ms.RESOURCES}\\` paths below are under {hub_root}.'
+            f'{CHECK_LINE if check else ""}\n\n'
             f'{body}')
 
 
 def body_of(copy):
-    """The entry text inside a copy, without the header this script put on it."""
-    m = ms._FRONTMATTER.match(copy)
-    text = copy[m.end():] if m else copy
-    text = text.lstrip('\n')
-    if text.startswith(SOURCE_LINE):
-        text = text.partition('\n')[2].lstrip('\n')
-    return text
+    """The entry text inside a copy, without the header this script put on it. The header is taken
+    out wherever it sits: text added above it must not carry it, or its path, into the entry."""
+    text = _COPY_HEADER.sub('', copy, count=1)
+    text = _SOURCE_BLOCK.sub('', text)
+    return text.lstrip('\n')
+
+
+def description_of(copy):
+    """The description in a copy's header, or None when there is no readable one."""
+    header = _COPY_HEADER.search(copy or '')
+    m = header and re.search(r'^description:[ \t]*(.*?)[ \t]*$', header.group(0), re.M)
+    if not m:
+        return None
+    value = m.group(1)
+    if value.startswith('"'):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = value.strip('"')
+    return value.strip()
 
 
 def _same(a, b):
@@ -95,31 +171,66 @@ def _commit(hub_root, files, message):
         ms._git(hub_root, 'commit', '-m', message, '--', *paths)
 
 
-def index_with(index, lines):
-    """MEMORY.md text with the copies' lines replaced by `lines`, at the end."""
+def index_with(index, lines, top=False):
+    """MEMORY.md text with the copies' lines replaced by `lines`: at the end, or under the leading
+    headings with `top`."""
     kept = [line for key, line in ms.index_items(index)
             if not (key[0] == 'entry' and is_copy(key[1]))]
-    return ''.join(x + '\n' for x in kept + lines)
+    at = len(kept)
+    if top:
+        at = next((i for i, x in enumerate(kept) if x.strip() and not x.startswith('#')), at)
+    return ''.join(x + '\n' for x in kept[:at] + lines + kept[at:])
 
 
-def sync_copies(hub_root, slug, folder, categories, dry_run=False):
+def copies_on_top(index):
+    """Whether the first entry line of MEMORY.md is a copy's."""
+    first = next((key for key, _ in ms.index_items(index) if key[0] == 'entry'), None)
+    return bool(first and is_copy(first[1]))
+
+
+def _too_long(index):
+    return (index.count('\n') >= ms.INDEX_WARN_LINES
+            or len(index.encode('utf-8', errors='surrogateescape')) >= ms.INDEX_WARN_BYTES)
+
+
+def category_lists(grouped):
+    """({file name: text}, MEMORY.md lines) for when a line per resource would overrun what Claude
+    Code loads: one list file per category, and one line each pointing to it."""
+    files, lines = {}, []
+    for category, entries_lines in sorted(grouped.items()):
+        name = f'{LIST_PREFIX}{re.sub(r"[^a-z0-9]+", "_", category.casefold()).strip("_")}.md'
+        files[name] = (f'---\nname: {name[:-3]}\n'
+                       f'description: {json.dumps(f"{category} shared resources, one line each")}\n'
+                       'metadata:\n  type: reference\n---\n\n'
+                       f'# {category} shared resources\n\n' + ''.join(x + '\n' for x in entries_lines))
+        lines.append(f'- [{category} shared resources]({name}) - {len(entries_lines)} resources; '
+                     f'read this list before any {category} work and open what applies')
+    return files, lines
+
+
+def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None):
     """Bring one project's copies and the entries they came from into step. Returns messages."""
     hub_root, folder = Path(hub_root), Path(folder)
     found = entries(hub_root)
     if found is None:
         return []
     state_path = hub_root / ms.STORE / '.state' / f'copies-{slug}.json'
-    base = {}
+    base, heads = {}, {}
     if state_path.is_file():
         record = json.loads(state_path.read_text(encoding='utf-8'))
         if record.get('folder') == str(folder):
-            base = ms._unpack(record['files'])
+            base, heads = ms._unpack(record['files']), record.get('heads', {})
     have = {n: t for n, t in ms.read_folder(folder).items() if is_copy(n)}
+    lists = {n: t for n, t in have.items() if n.startswith(LIST_PREFIX)}
     followed = {c.casefold() for c in categories} - {ALWAYS}
     wanted = {PREFIX + f: f for f, (_, category, _) in found.items()
               if category.casefold() in followed}
 
     messages, new_base, lines, written = [], {}, [], []
+    new_heads, described, grouped = {}, {}, {}
+    chosen = settings(hub_root)
+    core_parts, core_files = [], set(chosen.get('core', []))
+    checked = {c.casefold() for c in chosen.get('checked_online', [])}
     after = dict(have)
 
     def keep(name, text):
@@ -160,9 +271,29 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
                 messages.append(f'[SHARED-CONFLICT] {slug}/{file}: changed here and in the hub in '
                                 f'the same place. The hub version is kept. Your version is saved at '
                                 f'{saved}. Ask Claude to reapply your change.')
-        after[name] = render(hub_root, file, title, description, text)
+        theirs, mine, last = f'{title}: {description}', description_of(copy), heads.get(name)
+        if mine is not None and last is not None and mine != last and mine != theirs:
+            if theirs == last:
+                description = mine[len(title) + 1:].strip() if mine.startswith(title + ':') else mine
+                described[file] = description
+                messages.append(f'[SHARED-SAVED] {slug}/{file}: your description is in the shared '
+                                'resource.')
+            else:
+                saved = keep(name, copy)
+                messages.append(f'[SHARED-CONFLICT] {slug}/{file}: its description changed here and '
+                                f'in the hub. The hub version is kept. Your version is saved at '
+                                f'{saved}. Ask Claude to reapply your change.')
+        category = found[file][1]
+        after[name] = render(hub_root, file, title, description, text,
+                             category.casefold() in checked)
         new_base[name] = text
-        lines.append(f'- [{title}]({name}) - {description}')
+        new_heads[name] = f'{title}: {description}'
+        line = f'- [{title}]({name}) - {description}'
+        if file in core_files and project:  # loaded in full, so no index line
+            core_parts.append(f'## {title}\n\nCopy: {folder / name}\n\n{text.strip()}')
+        else:
+            lines.append(line)
+            grouped.setdefault(category, []).append(line)
 
     added = sum(m.startswith('[SHARED-ADDED]') for m in messages)
     if added and not base:  # the first copies this project has had on this machine
@@ -170,7 +301,7 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
         messages.append(f'[SHARED-ARRIVED] {slug}: {added} shared resource'
                         f'{"" if added == 1 else "s"} added to this project ({", ".join(names)}).')
 
-    for name in sorted(set(have) - set(wanted)):
+    for name in sorted(set(have) - set(wanted) - set(lists)):
         if not _same(body_of(have[name]), base.get(name)):
             saved = keep(name, have[name])
             messages.append(f'[SHARED-CONFLICT] {slug}/{name[len(PREFIX):]}: no longer received here '
@@ -183,23 +314,36 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False):
     index_path = folder / ms.INDEX
     index = ms.read_text(index_path) if index_path.is_file() else ''
     new_index = index_with(index, lines)
+    list_files = {}
+    if lines and _too_long(new_index):
+        list_files, short = category_lists(grouped)
+        new_index = index_with(index, short, top=True)
+    for name in lists:
+        after.pop(name, None)
+    after.update(list_files)
     if not dry_run:
+        for file, description in described.items():
+            _commit(hub_root, ['CATALOG.md'], 'shared resources: before an edit from a project')
+            set_description(hub_root, file, description)
+            _commit(hub_root, ['CATALOG.md'], f'shared resources: {file} described in {slug}')
         for file in written:
             _commit(hub_root, [file], 'shared resources: before an edit from a project')
             _write_entry(hub_root / ms.RESOURCES / file, new_base[PREFIX + file])
             _commit(hub_root, [file], f'shared resources: {file} edited in {slug}')
         ms.apply_folder(folder, have, after)
+        if project:
+            write_core(project, core_parts)
         # A MEMORY.md that changed since it was read gets its lines on the next run.
         if new_index != index:
             ms.apply_folder(folder, {ms.INDEX: index} if index_path.is_file() else {},
                             {ms.INDEX: new_index})
         if new_base:
-            ms.write_text(state_path, json.dumps({'folder': str(folder),
+            ms.write_text(state_path, json.dumps({'folder': str(folder), 'heads': new_heads,
                                                   'files': ms._pack(new_base)}))
         elif state_path.is_file():
             state_path.unlink()
     size = len(new_index.encode('utf-8', errors='surrogateescape'))
-    if lines and (new_index.count('\n') >= ms.INDEX_WARN_LINES or size >= ms.INDEX_WARN_BYTES):
+    if lines and _too_long(new_index):
         messages.append(f'[INDEX-FULL] {slug}: {ms.INDEX} is {new_index.count(chr(10))} lines / '
                         f'{size} bytes with shared resources; Claude Code loads only the first 200 '
                         'lines or 25KB. Ask Claude to trim this project\'s memory.')

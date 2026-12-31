@@ -438,6 +438,8 @@ def main():
         print("  sync   : this project's Claude memory and the shared resources it follows sync "
               "through the hub" + ('' if config.get('memory_sync') is not False else
                                    ' (off on this machine: "memory_sync": false)'))
+    else:
+        print('  sync   : not added to this project')
     if private_tools:
         print(f"  private: {', '.join(private_tools)}")
     print(f"  pieces : {', '.join(pieces)}")

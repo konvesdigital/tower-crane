@@ -231,7 +231,7 @@ Sync is on by default. Take these in order.
      sent, notes that will arrive, anything held or in conflict). With no such lines, say there is
      nothing to sync yet.
    - **Other projects:** one hook goes into their user-wide `~/.claude/settings.json`, so shared
-     "Always loaded" shared
+     "Always loaded"
      resources stay current in projects not connected to the hub.
      `uninstall` removes it.
    - **How to turn it off:** `"memory_sync": false` in `toolkit\config.local.json`.

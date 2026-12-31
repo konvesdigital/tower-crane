@@ -47,7 +47,8 @@ def handle(event, hub_root, host, claude):
     kind = event.get('hook_event_name')
     if kind not in ('SessionStart', 'UserPromptSubmit'):
         return None
-    if base.session_project(hub_root, host, event.get('cwd') or os.getcwd()):
+    here = base.session_project(hub_root, host, event.get('cwd') or os.getcwd())
+    if here and not ms.excluded(hub_root, here[0]):
         return None
     session = event.get('session_id')
     before = base.rules_text(claude)
@@ -89,8 +90,10 @@ def main():
         # stdout carries the hook's JSON; a notice printed by shared code would spoil it.
         with contextlib.redirect_stdout(io.StringIO()):
             config = config_lib.get_shared_config(toolkit)
-            out = (handle(event, toolkit.parent, config['host_id'], ms.claude_dir())
-                   if ms.switched_on(config) else None)
+            if ms.switched_on(config):
+                out = handle(event, toolkit.parent, config['host_id'], ms.claude_dir())
+            else:
+                out = base.off_notice(ms.turn_off(toolkit.parent, ms.claude_dir()))
     except Exception as e:  # noqa: BLE001 - report, never block
         out = {'systemMessage': f'Tower Crane shared resources failed: {type(e).__name__}: {e}.{ms.LOOK}'}
     if out:

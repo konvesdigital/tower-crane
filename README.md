@@ -73,6 +73,14 @@ anything. It breaks into two pieces:
   save the conversation as a Shared Insight. Any connected project can pick up where this decision
   left off.
 
+### Memory across machines and projects
+- **Without Tower Crane** — Claude's memory stays on one machine, in one project.
+- **With Tower Crane** — Memory follows you between machines through your hub's private remote. When
+  Claude saves a memory you can say "share it" to give it to every project, or to a category of
+  projects. Ask "what's in effect" to see what a project receives. Sync is on by default for new
+  setups and can be turned off per project or per machine; what was already pushed stays in that
+  repo's history, so keep the remote private. Details: `templates/sharing.md`.
+
 ### Tools and files outside dedicated project
 - **Without Tower Crane** — Files outside a project are invisible. Information and tools that
   should govern Claude's behavior is added manually, ad hoc.

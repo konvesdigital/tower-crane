@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+# No test may reach this machine's own Claude folder.
+os.environ['CLAUDE_CONFIG_DIR'] = tempfile.mkdtemp(prefix='tc_test_claude_')
 import memory_sync as ms
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'hooks'))
@@ -270,8 +272,11 @@ def test_hook(tmp):
     check('change: synced and pushed',
           'memory/_hub/alpha.md' in git(bare, 'ls-tree', '-r', '--name-only', 'main').stdout)
     saved = {'tool_name': 'Write', 'tool_input': {'file_path': str(note)}}
-    check('write: saved', run('PostToolUse', tool_response={'type': 'create'}, **saved)
-          == {'systemMessage': 'Memory saved: alpha'})
+    out = run('PostToolUse', tool_response={'type': 'create'}, **saved)
+    check('write: saved, with the share offer',
+          out['systemMessage'] == 'Memory saved: alpha (say "share it" if other projects should '
+          'have it too)' and 'share --project _hub --note alpha' in
+          out['hookSpecificOutput']['additionalContext'], out)
     check('write: updated', run('PostToolUse', tool_response={'type': 'update'}, **saved)
           == {'systemMessage': 'Memory updated: alpha'})
     check('write: index and other files silent', not any(
@@ -310,9 +315,10 @@ def test_hook(tmp):
 
 
 def test_switched_off(tmp):
-    real = hook.config_lib.get_shared_config, hook.handle, sys.stdin
-    ran = []
+    real = hook.config_lib.get_shared_config, hook.handle, sys.stdin, hook.ms.turn_off
+    ran, cleared = [], []
     hook.handle = lambda *a: ran.append(1)
+    hook.ms.turn_off = lambda *a: cleared.append(1) or []  # main() works on the real hub
     try:
         for setting, expected in (({}, 1), ({'memory_sync': True}, 1), ({'memory_sync': False}, 0)):
             ran.clear()
@@ -320,8 +326,9 @@ def test_switched_off(tmp):
             sys.stdin = io.TextIOWrapper(io.BytesIO(b'{"hook_event_name": "SessionStart"}'))
             hook.main()
             check(f'hook with setting {setting} runs {expected} time(s)', len(ran) == expected, ran)
+        check('switched off: the hook puts things back', cleared == [1], cleared)
     finally:
-        hook.config_lib.get_shared_config, hook.handle, sys.stdin = real
+        hook.config_lib.get_shared_config, hook.handle, sys.stdin, hook.ms.turn_off = real
 
 
 def test_lock(tmp):

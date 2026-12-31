@@ -78,7 +78,8 @@ reached) read whatever is present.
    steps 2-3, do not try to determine the machine by any other means (path, hostname, prior
    context), and report `Cell: not connected` on line 1 of step 5's block. (A consumer that predates
    pointer-indirection and never had this file takes this same branch.)
-2. Call B: `git pull` (this project's own repo).
+2. Call B: `git pull` (this project's own repo). A project with no remote or no upstream branch
+   is a supported setup: when B says so, report `git: nothing to pull from`, never `failed`.
 3. Call C: `<python_launcher> "<shared_root>/scripts/consumer_resume_check.py" --project-root "<this project's
    absolute root, forward slashes>"` (`<shared_root>` is the hub's `toolkit\` folder). It is
    read-only, runs after the pull on purpose, and prints: a `Cell:` line (`Cell: <host_id> / <repo>`,
@@ -114,7 +115,7 @@ reached) read whatever is present.
    and surface it now (see the compliance protocol). That summary line is the only existence
    check; do not `Glob` for the file.
 5. Output exactly these four entries, then stop (the third and fourth may span several lines):
-   - `<the Cell line from step 3, copied as printed> | git: <already up to date | pulled | failed: <reason>> | checks: <clean | N area(s) flagged>`
+   - `<the Cell line from step 3, copied as printed> | git: <already up to date | pulled | nothing to pull from | failed: <reason>> | checks: <clean | N area(s) flagged>`
    - `Needs you: nothing` — or, if any `RESUME SUMMARY` line is not clean, a `;`-separated list with
      one entry per flagged line: the area, then what it needs in a few words (a ticket by file
      name plus its `last log line` text; a `[TODO]` line; a hub-behind-upstream notice; an `[UNPUSHED]` line with its fix command; guidance

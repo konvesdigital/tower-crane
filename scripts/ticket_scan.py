@@ -306,6 +306,52 @@ def _attention_report(tickets, names):
         print(f"    names this project: {'yes' if _names_project(t, names) else 'NO'}")
 
 
+OPEN_SECTIONS = ('current status', 'next up')
+RE_TICKET_NAME = re.compile(r'\b\d{4}-\d{2}-\d{2}_[A-Za-z0-9_-]+')
+RE_SAYS_CLOSED = re.compile(r'\bclosed\b|^\s*[-*]\s*\[x\]', re.IGNORECASE)
+
+
+def open_items(progress_text):
+    """Each bullet or paragraph under Current Status and Next Up, as one string."""
+    items, section, current = [], '', []
+    for line in progress_text.splitlines() + ['## ']:
+        heading = line.startswith('#')
+        if heading or not line.strip() or re.match(r'^(?:[-*]|\d+\.)\s', line):
+            if current and section.startswith(OPEN_SECTIONS):
+                items.append(' '.join(x.strip() for x in current))
+            current = []
+        if line.startswith('## '):
+            section = line[3:].strip().lower()
+        elif not heading and line.strip():
+            current.append(line)
+    return items
+
+
+def stale_followups(project_root, change_requests_dir=CHANGE_REQUESTS_DIR):
+    """[(ticket file name, item)] for unfinished items that name a closed ticket and do not say it
+    is closed. Closing a ticket does not edit the project's own list, so this is what notices."""
+    progress = Path(project_root) / 'project_progress.md'
+    if not progress.is_file():
+        return []
+    found = []
+    for item in open_items(progress.read_text(encoding='utf-8', errors='replace')):
+        if RE_SAYS_CLOSED.search(RE_TICKET_NAME.sub(' ', item)):
+            continue
+        for name in dict.fromkeys(RE_TICKET_NAME.findall(item)):
+            ticket = Path(change_requests_dir) / f'{name}.md'
+            if ticket.is_file() and parse_ticket(ticket).status == 'DONE':
+                found.append((ticket.name, item))
+    return found
+
+
+def _followup_report(project_root):
+    found = stale_followups(project_root)
+    if found:
+        print(f'--- closed tickets still listed as open work ({len(found)}) ---')
+        for name, item in found:
+            print(f'  [CLOSED-FOLLOWUP] {name}: {item[:160]}')
+
+
 def _cli_report(tickets):
     for t in tickets:
         print(f"  [{t.category}] {t.path.name}")
@@ -324,6 +370,9 @@ def main():
                               "names/slug/abbreviations (case-insensitive substring). Pass every "
                               "form this project is known by (slug, full name, common "
                               "abbreviation).")
+    parser.add_argument('--project-root', default=None,
+                         help="Where project_progress.md is, to flag closed tickets still listed "
+                              "there as open work. Default: the hub root.")
     args = parser.parse_args()
 
     if not CHANGE_REQUESTS_DIR.is_dir():
@@ -363,6 +412,7 @@ def main():
         _cli_report(rest)
         if args.project:
             _attention_report(tickets, args.project)
+        _followup_report(args.project_root or (PROJECT_ROOT if not args.project else None) or '.')
 
 
 if __name__ == '__main__':

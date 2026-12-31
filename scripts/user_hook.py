@@ -154,7 +154,7 @@ def main():
             config = config_lib.get_shared_config(toolkit)
             print(install(toolkit, ms.claude_dir(), config['python_launcher']))
         else:
-            print(remove(toolkit, ms.claude_dir()) or '[OK] no "every project" hook to remove')
+            print(remove(toolkit, ms.claude_dir()) or '[OK] no "Always loaded" hook to remove')
     except (OSError, ValueError, KeyError, RuntimeError) as e:
         print(f'[FAILED] {e}')
         return 1

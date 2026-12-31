@@ -10,6 +10,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "mcp__memory__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{PYTHON_LAUNCHER}} \"{{SHARED_ROOT}}/hooks/memory_sync_hook.py\"",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "SessionStart": [

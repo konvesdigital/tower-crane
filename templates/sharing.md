@@ -1,0 +1,61 @@
+## Sharing memory and shared resources
+
+Run these for the user when they ask in their own words. The script is
+`toolkit/scripts/sharing.py` in the hub; `--project` takes a connected project's slug, or `_hub`.
+Run it with `--help` for the exact arguments.
+
+### Share it
+Saving a memory shows the user: `Memory saved: <name> (say "share it" if other projects should
+have it too)`. This is the usual way a shared resource is made.
+
+1. `targets --project <slug>`, then ask which: every project (`always`), a category, or a new one.
+   Skip the question when the user already named the audience, and confirm it instead.
+2. A shared resource is true in every project that receives it. Reword anything true of this
+   project alone: state the principle, then how it applies, with its limits. Keep the user's words
+   quoted and show the change before sharing.
+3. `share --project <slug> --note <name> --to <target>`. The note moves into the shared resource, so
+   it is stored once; the project follows that category and gets it back as a copy.
+
+A path on this machine cannot go in a shared entry. For a script or folder, or for a workflow habit
+saved without a memory note, save it with `shared_resources.md`'s "Saving".
+
+### What a project receives
+| The user wants | Command |
+|---|---|
+| to see what is in effect | `show`, or `show --project <slug>` for names |
+| a category added or dropped here | `follow` / `unfollow --project <slug> --category <name>` |
+| sync off (or on) for one project | `sync --project <slug> --state off` |
+| sync off (or on) for this machine | `toolkit/scripts/memory_sync.py --off` / `--on` |
+| an entry always loaded in full where its category is followed | `core add <file>` to preview, then `--yes` |
+| entries of a category checked against online sources when used | `online-check --category <name> --state on` |
+| to review memories worth sharing, including repeats | `memories` |
+
+Off puts things back: copies, the header lines added to notes and the generated files are removed.
+Memory notes stay, and so does whatever was already pushed to GitHub, history included. Say that
+before turning sync on for something.
+
+**Core** means needed on almost every task in a project, not merely always true. Suggest it, show
+the preview's size, and let the user decide. When a resource failed to surface, improve its
+description first and offer core only after that.
+
+**Online checking** is off unless the user turns it on or asks for a one-time check. Nothing online
+changes an entry without approval.
+
+**Reviewing memories:** from `memories`, read the notes it marks `[SIMILAR]` and any others that
+look useful beyond their project, propose each with a target, and share only those approved.
+
+### Cloud memory
+If your memory is kept in the user's Claude account (memory tools instead of files, or a notice
+about cloud memory), tell the user, run `cloud --project <slug>`, and show them the table below.
+
+| | Memory in files on this computer | Memory in the Claude account |
+|---|---|---|
+| Project memory on your other machines | Tower Crane syncs it | Claude's account does it |
+| Your own copy and history in git | Yes | No |
+| Shared resources copied into project memory | Yes | Not reliable |
+| "Share it" at each save | Yes | Not offered; ask for it |
+| Use in browser Claude Code sessions | No | Yes |
+| View and edit notes on claude.ai | No | Yes |
+
+Turning cloud memory off is the user's choice, made in Claude Code's `/memory`. Vanished memory
+files are not treated as deletions while it looks to be on.

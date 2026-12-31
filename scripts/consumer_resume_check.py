@@ -123,6 +123,10 @@ def _summary_lines(outputs, project_root, slug):
                    + (f" ({', '.join(mine)}) - detail in section 4" if mine else "")
                    + (f"; {len(hits) - len(mine)} other flagged ticket(s) do not name it" if len(hits) > len(mine) else ""))
 
+    closed = [l for l in tick.splitlines() if l.strip().startswith('[CLOSED-FOLLOWUP]')]
+    if closed:
+        out.append(f"closed tickets still listed as open work: {len(closed)} - read section 4")
+
     sflags = [l for l in shared.splitlines() if l.startswith(('[FAIL]', '[HOST-GAP]', '[DRIFT]'))]
     out.append("shared resources: " + ("clean" if not sflags else f"{len(sflags)} flagged line(s) - read section 5"))
     stranded = [l for l in unpushed.splitlines() if l.startswith('[UNPUSHED]')]
@@ -159,7 +163,8 @@ def main():
     slug = registry_slug_for(args.project_root)
     entry = registry_entry_for(args.project_root)
     # Both forms a ticket's text uses (display name + slug), taken from the registry - never guessed.
-    ticket_args = ['--project', entry['name'], slug] if entry and entry.get('name') else None
+    ticket_args = (['--project', entry['name'], slug, '--project-root', args.project_root]
+                   if entry and entry.get('name') else None)
 
     checks = [
         ('update_toolkit.py --notify --consumer', 'update_toolkit.py', ['--notify', '--consumer']),

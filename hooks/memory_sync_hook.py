@@ -10,7 +10,7 @@ project only. One script for four events:
                     message is `quick resume`, which says this machine is current. Later messages
                     only confirm what has been sent since, without the network
   FileChanged       sync and push; prints nothing (Claude Code does not keep such a message)
-  PostToolUse       (Write|Edit) say that a memory was saved or updated
+  PostToolUse       (Write|Edit) say that a memory was saved or updated, and offer to share a new\n                    one; (mcp__memory__*) notice cloud memory
 
 Anything a FileChanged sync needs to say is kept in memory\\.state\\ and shown by a later
 event. A session in a folder that is not a connected project does nothing. A hook must not get
@@ -43,11 +43,30 @@ CARRIED = re.compile(r'\[(TO HUB|FROM HUB|DELETED|REMOVED)\] [^/]+/(\S+?)\.md')
 # A project's first shared resources. Often copied at session start, so it waits like the above.
 ARRIVED = re.compile(r'\[SHARED-ARRIVED\] [^:]+: (.+)')
 TRANSIENT_TAGS = ('[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]')
-INSTRUCTION = 'Create and update memory files with the Write and Edit tools.'
+INSTRUCTION = '''Create and update memory files with the Write and Edit tools. Also:
+- One idea per note. When something to remember covers several, suggest splitting it.
+- Quote the user's own words; label anything you add as yours.
+- Update a note or shared resource instead of adding a near copy; fix or delete what is wrong. Only
+  the user changes what they told you; correct your own inferences from a newer direct check and say
+  what changed. Do not check entries online unless asked or the entry says to.
+- A difference true for this project alone is this project's memory, not a change to a shared one.
+- To share a note, see or change what this project receives, or if your memory seems to be kept in
+  the Claude account instead of files, read {guide} first.'''
+SHARE = '''Tower Crane showed the user an offer to share the note `{note}` with other projects. If
+they say "share it", or had already said which other projects need it: run
+`{python} "{script}" targets --project {slug}`, ask which (unless already said), then
+`{python} "{script}" share --project {slug} --note {note} --to "<always, or a category>"`. Before
+sharing, reword anything true of this project alone so it holds everywhere it will reach, keeping
+the user's words quoted, and show the change. Otherwise leave it as a memory and do not bring it up.'''
 LOG_LIMIT = 100 * 1024
 RULES_ENTRY = re.compile(r'^<!-- .*shared_resources[\\/]([^\\/\n]+\.md) -->$', re.M)
 CONTEXT_LIMIT = 8000  # characters of arrived notes handed to Claude
 MARKER_DAYS = 7
+
+
+CLOUD_NOTICE = ('Tower Crane: this folder\'s memory is in your Claude account (cloud memory). Tower '
+                'Crane does not sync it or keep a copy. Ask what you gain and lose, or turn it off '
+                'in /memory.')
 
 
 def session_project(hub_root, host, cwd):
@@ -405,6 +424,20 @@ def handle(event, hub_root, host, claude):
         return None
     slug, project = found
     folder = ms.memory_folder(project, claude)
+    if ms.excluded(hub_root, slug):  # off for this project: take back what was added, once
+        if kind == 'SessionStart' and ms.has_synced(hub_root, slug):
+            sync(hub_root, host, claude, slug, folder, f'{kind} off', pull=False, push=False)
+        return None
+
+    if kind == 'PostToolUse' and str(event.get('tool_name', '')).startswith('mcp__memory__'):
+        record = state_file(hub_root, f'cloud-{slug}')
+        if record.is_file():
+            return None
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.touch()
+        return {'systemMessage': CLOUD_NOTICE, 'hookSpecificOutput': dict(
+            hookEventName=kind, additionalContext=CLOUD_NOTICE + ' Offer the user the comparison '
+            'in Tower Crane\'s templates/sharing.md, "Cloud memory".')}
 
     if kind == 'PostToolUse':
         target = (event.get('tool_input') or {}).get('file_path') or ''
@@ -418,14 +451,25 @@ def handle(event, hub_root, host, claude):
         response = event.get('tool_response')
         new = isinstance(response, dict) and response.get('type') == 'create'
         if shared_copy.is_copy(name):
-            lines = [f'Shared resource updated: {name[len(shared_copy.PREFIX):-3]} (every project '
-                     'subscribing to it gets this)']
+            entry = name[len(shared_copy.PREFIX):]
+            lines = [f'Shared resource updated: {titles(hub_root).get(entry, entry[:-3])} (every '
+                     'project subscribing to it gets this)']
         else:
             lines = [f'Memory {"saved" if new else "updated"}: {name[:-3]}']
+        context = []
+        if new and not shared_copy.is_copy(name):
+            lines[0] += ' (say "share it" if other projects should have it too)'
+            toolkit = Path(__file__).resolve().parent.parent
+            context.append(SHARE.format(note=name[:-3], slug=slug,
+                                        python=f'"{Path(sys.executable).as_posix()}"',
+                                        script=(toolkit / 'scripts' / 'sharing.py').as_posix()))
         waiting = take_notices(hub_root, slug)
         out = {'systemMessage': '\n'.join(lines + waiting)}
         if to_redo(waiting):
-            out['hookSpecificOutput'] = dict(hookEventName=kind, additionalContext=to_redo(waiting))
+            context.append(to_redo(waiting))
+        if context:
+            out['hookSpecificOutput'] = dict(hookEventName=kind,
+                                             additionalContext='\n\n'.join(context))
         return out
 
     if kind == 'UserPromptSubmit':
@@ -495,6 +539,10 @@ def handle(event, hub_root, host, claude):
     notices = list(dict.fromkeys(
         [m for m in waiting if not m.startswith(TRANSIENT_TAGS)]
         + [m for m in messages if m.startswith(NOTICE_TAGS)]))
+    record = state_file(hub_root, f'cloud-{slug}')
+    if record.is_file() and not ms.cloud_memory_on(claude) and any(
+            n != ms.INDEX for n in ms.read_folder(folder)):
+        record.unlink()  # the files are back and nothing says otherwise
     if ms.cloud_memory_on(claude):
         notices.append('Cloud memory looks to be on for this computer. Tower Crane does not sync '
                        'notes that are kept in your Claude account.')
@@ -504,12 +552,21 @@ def handle(event, hub_root, host, claude):
         watch.append(str(Path(hub_root) / ms.RESOURCES))
     rule_lines, rule_context = rules_news(hub_root, claude, event.get('session_id'), before,
                                           start=event.get('source') != 'compact')
-    context = '\n\n'.join(filter(None, [INSTRUCTION, rule_context, to_redo(notices)]))
+    guide = (Path(__file__).resolve().parent.parent / 'templates' / 'sharing.md').as_posix()
+    context = '\n\n'.join(filter(None, [INSTRUCTION.format(guide=guide), rule_context,
+                                         to_redo(notices)]))
     out = {'hookSpecificOutput': dict(hookEventName=kind, watchPaths=watch,
                                       additionalContext=context)}
     if notices or rule_lines:
         out['systemMessage'] = 'Memory sync:\n' + '\n'.join(notices + rule_lines)
     return out
+
+
+def off_notice(removed):
+    if not removed:
+        return None
+    return {'systemMessage': 'Tower Crane: memory sync is off on this machine. Shared-resource '
+                             'copies and the lines it added to your memory notes were removed.'}
 
 
 def main():
@@ -524,8 +581,10 @@ def main():
         # stdout carries the hook's JSON; a notice printed by shared code would spoil it.
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             config = config_lib.get_shared_config(toolkit)
-            out = (handle(event, toolkit.parent, config['host_id'], ms.claude_dir())
-                   if ms.switched_on(config) else None)
+            if ms.switched_on(config):
+                out = handle(event, toolkit.parent, config['host_id'], ms.claude_dir())
+            else:  # switched off by hand: put things back once
+                out = off_notice(ms.turn_off(toolkit.parent, ms.claude_dir()))
         notice = printed.getvalue().strip()
         if notice and event.get('hook_event_name') != 'FileChanged':
             out = dict(out or {})

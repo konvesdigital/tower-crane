@@ -2,7 +2,7 @@
 """
 memory_sync.py - copies Claude Code memory between this machine and the hub. Memory stays where
 Claude Code puts it; the hub's `memory\\<project>\\` folders are where the copies of different
-machines meet. Nothing runs this automatically yet: no hook calls it.
+machines meet. hooks\\memory_sync_hook.py and a connected project's `checkpoint` run it.
 
 Each project is compared three ways: this machine's memory folder, the hub's copy, and a record of
 what was last synced here (`memory\\.state\\`, never committed). The record tells a new note from one
@@ -388,6 +388,17 @@ def switched_on(config):
     return config.get('memory_sync') is not False
 
 
+def set_switch(toolkit, on):
+    """Record the setting in this machine's config.local.json, leaving the other keys as they are."""
+    path = Path(toolkit) / 'config.local.json'
+    config = json.loads(path.read_text(encoding='utf-8-sig'))
+    if on:
+        config.pop('memory_sync', None)
+    else:
+        config['memory_sync'] = False
+    write_text(path, json.dumps(config, indent=2) + '\n')
+
+
 def connected_projects(hub_root, host):
     """{slug: project path} for the hub and every consumer registered on this host."""
     found = {HUB_SLUG: Path(hub_root)}
@@ -397,6 +408,20 @@ def connected_projects(hub_root, host):
         if path and Path(path).is_dir():
             found[reg.stem] = Path(path)
     return found
+
+
+def excluded(hub_root, slug):
+    """Whether this project's registry entry says `memory_sync: off`."""
+    path = Path(hub_root) / 'consumers' / f'{slug}.md'
+    try:
+        return bool(re.search(r'^memory_sync:[ \t]*off\b', read_text(path), re.M))
+    except OSError:
+        return False
+
+
+def has_synced(hub_root, slug):
+    state = Path(hub_root) / STORE / '.state'
+    return (state / f'{slug}.json').is_file() or (state / f'copies-{slug}.json').is_file()
 
 
 def cloud_memory_on(claude):
@@ -632,7 +657,8 @@ def sync_project(hub_root, host, slug, folder, claude, dry_run=False, confirm_de
         base, local, hub, host, slug,
         lambda n: (folder / n).stat().st_mtime,
         lambda n: hub_file_time(hub_root, target / n, use_git),
-        elsewhere, cloud_memory_on(claude), confirm_deletions,
+        elsewhere, cloud_memory_on(claude) or (store / '.state' / f'cloud-{slug}').is_file(),
+        confirm_deletions,
         (lambda n: deletion_recorded(hub_root, target / n)) if use_git else None)
     if not dry_run:
         for name, text in kept.items():
@@ -640,7 +666,9 @@ def sync_project(hub_root, host, slug, folder, claude, dry_run=False, confirm_de
         apply_folder(target, hub, new_hub)
         after = {**new_local, **copies}
         if copy_lines:
-            after[INDEX] = after.get(INDEX, '') + ''.join(x + '\n' for x in copy_lines)
+            import shared_copy
+            after[INDEX] = shared_copy.index_with(after.get(INDEX, ''), copy_lines,
+                                                  shared_copy.copies_on_top(everything[INDEX]))
         apply_folder(folder, everything, after)
         if new_base:
             write_text(state_path, json.dumps({'folder': str(folder), 'files': _pack(new_base)}))
@@ -664,13 +692,19 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
             if use_git:
                 messages += pull_hub(hub_root, fetch=pull)
             prepare_store(store)
+        paths = connected_projects(hub_root, host)
         for slug, folder in projects.items():
             try:
+                if excluded(hub_root, slug):  # switched off for this project: put it back once
+                    if has_synced(hub_root, slug):
+                        messages += release_project(hub_root, slug, folder, dry_run,
+                                                    paths.get(slug))
+                    continue
                 messages += sync_project(hub_root, host, slug, folder, claude, dry_run,
                                          confirm_deletions)
                 messages += shared_copy.sync_copies(
                     hub_root, slug, folder, shared_copy.followed_categories(hub_root, slug),
-                    dry_run)
+                    dry_run, paths.get(slug))
             except (OSError, ValueError, KeyError) as e:  # one project must not stop the rest
                 messages.append(f'[FAILED] {slug}: {e}.{LOOK}')
         messages += release_disconnected(hub_root, host, projects, dry_run)
@@ -686,18 +720,30 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
     return messages
 
 
-def release_project(hub_root, slug, folder, dry_run=False):
+def release_project(hub_root, slug, folder, dry_run=False, project=None):
     """Take one project out of the sync on this machine: remove its shared-resource copies (an
     edited one is kept in _conflicts) and forget what was last synced, so connecting again only
     adds and merges. Its own memory and the hub's copy of it stay. Call under lock()."""
     import shared_copy  # imports this module
-    messages = shared_copy.sync_copies(hub_root, slug, folder, [], dry_run)
+    project = project or connected_projects(hub_root, _host_of(hub_root)).get(slug)
+    messages = shared_copy.sync_copies(hub_root, slug, folder, [], dry_run, project)
     if not dry_run:
+        for name, text in read_folder(folder).items():  # the header lines the sync added
+            if name != INDEX and strip_stamp(text) != text:
+                write_text(Path(folder) / name, strip_stamp(text))
         state = Path(hub_root) / STORE / '.state'
         for name in (f'{slug}.json', f'seen-{slug}', f'notices-{slug}.txt', f'carried-{slug}.txt',
                      f'own-{slug}.json'):
             (state / name).unlink(missing_ok=True)
     return messages
+
+
+def _host_of(hub_root):
+    try:
+        return json.loads((Path(hub_root) / 'toolkit' / 'config.local.json')
+                          .read_text(encoding='utf-8-sig'))['host_id']
+    except (OSError, ValueError, KeyError):
+        return ''
 
 
 def release_disconnected(hub_root, host, skip=(), dry_run=False):
@@ -742,7 +788,7 @@ def disconnect_project(hub_root, host, claude, slug, project_path, sync=True):
     if sync:
         messages += run_sync(hub_root, host, claude, {slug: folder})
     with lock(store):
-        messages += release_project(hub_root, slug, folder)
+        messages += release_project(hub_root, slug, folder, project=project_path)
     return messages
 
 
@@ -762,6 +808,35 @@ def uninstall(hub_root, host, claude, sync=True):
     with lock(store):
         if folder.is_dir():
             messages += release_project(hub_root, HUB_SLUG, folder)
+        messages += shared_copy.remove_rules(hub_root, claude)
+    return messages
+
+
+def turn_off(hub_root, claude):
+    """Sync is switched off on this machine: take back everything it put into memory folders and
+    the "Always loaded" file. Memory notes and the hub's copies stay. Returns messages, [] when
+    there was nothing left to take back, so hooks may call it every time."""
+    import shared_copy  # imports this module
+    hub_root = Path(hub_root)
+    state = hub_root / STORE / '.state'
+    if not state.is_dir():
+        return []
+    records = [p for p in state.glob('*.json')
+               if p.name != 'rules.json' and not p.name.startswith(('copies-', 'own-'))]
+    records += list(state.glob('copies-*.json'))
+    if not records and not (state / 'rules.json').is_file():
+        return []
+    messages, folders = [], {}
+    with lock(hub_root / STORE):
+        for record in records:
+            slug = record.stem[len('copies-'):] if record.name.startswith('copies-') else record.stem
+            try:
+                folders[slug] = Path(json.loads(record.read_text(encoding='utf-8'))['folder'])
+            except (OSError, ValueError, KeyError):
+                record.unlink(missing_ok=True)
+        for slug, folder in folders.items():
+            if folder.is_dir():
+                messages += release_project(hub_root, slug, folder)
         messages += shared_copy.remove_rules(hub_root, claude)
     return messages
 
@@ -891,6 +966,9 @@ def main():
     ap.add_argument('--no-git', action='store_true', help='copy files only; no pull, commit or push')
     ap.add_argument('--confirm-deletions', action='store_true')
     ap.add_argument('--find-stranded', action='store_true')
+    ap.add_argument('--off', action='store_true', help='switch sync off on this machine and put '
+                    'memory folders back as they were')
+    ap.add_argument('--on', action='store_true', help='switch sync back on')
     ap.add_argument('--adopt', metavar='DIR')
     args = ap.parse_args()
 
@@ -898,6 +976,14 @@ def main():
     hub_root = toolkit.parent
     host = config_lib.get_shared_config(toolkit)['host_id']
     claude = claude_dir()
+    if args.off or args.on:
+        set_switch(toolkit, not args.off)
+        for line in (turn_off(hub_root, claude) if args.off else []):
+            print(line)
+        print(f'[{"OFF" if args.off else "ON"}] memory and shared-resource sync on {host}. '
+              + ('Your memory notes stay; what is already on GitHub stays there.' if args.off
+                 else 'It starts with your next session.'))
+        return 0
     projects = connected_projects(hub_root, host)
     folders = {slug: memory_folder(path, claude) for slug, path in projects.items()}
 
