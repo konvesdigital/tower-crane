@@ -474,6 +474,11 @@ def invoke_duplicate_hook_tests():
     case('exact duplicate is flagged', [dispatch, dispatch], [('consistency_check', 'PostToolUse', 2)])
     case('direct plus dispatch is flagged', [direct, dispatch], [('consistency_check', 'PostToolUse', 2)])
     case('unrelated hooks are never flagged', [other, other], [])
+    case('same tool on different matchers is fine',
+         [dict(dispatch, matcher='Write|Edit'), dict(dispatch, matcher='mcp__memory__.*')], [])
+    case('overlapping matchers are flagged',
+         [dict(dispatch, matcher='Write|Edit'), dict(dispatch, matcher='Edit')],
+         [('consistency_check', 'PostToolUse', 2)])
 
 
 def invoke_crlf_comparison_tests():
@@ -612,8 +617,12 @@ def duplicate_hook_tools(settings, tool_names):
             continue
         for tool in tool_names:
             pat = re.compile(r'(?:/|\\\\|\\)%s\.py\b|_hub_dispatch\.py"?\s+%s\b' % (re.escape(tool), re.escape(tool)))
-            n = sum(1 for g in groups
-                    if any(pat.search(h.get('command', '')) for h in (g.get('hooks') or []) if isinstance(h, dict)))
+            # Entries are duplicates only if one use of a tool can fire both: count per matcher name.
+            # No matcher (or '*') fires on everything, so it counts toward each name.
+            fires_on = [set(str(g.get('matcher') or '*').split('|')) for g in groups
+                        if any(pat.search(h.get('command', '')) for h in (g.get('hooks') or []) if isinstance(h, dict))]
+            n = max((sum(1 for f in fires_on if name in f or '*' in f)
+                     for name in set().union(*fires_on)), default=0)
             if n > 1:
                 out.append((tool, evt, n))
     return out
