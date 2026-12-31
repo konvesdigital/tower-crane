@@ -91,6 +91,9 @@ def write_utf8(path, content):
     path.write_text(content, encoding='utf-8', newline='\n')
 
 
+SYNC_TOOL = 'memory_sync_hook'
+
+
 def catalog_categories():
     """{category: number of resources} a project can follow. "Always loaded" needs no choosing."""
     found = shared_copy.entries(PROJECT_ROOT) or {}
@@ -242,6 +245,9 @@ def main():
     parser.add_argument('--tools', nargs='*', default=['consistency_check'],
                          help="Tools to opt into (each needs templates/optins/<tool>.json). Pass --tools with no "
                               "values for a consumer with no hooks. Default: consistency_check.")
+    parser.add_argument('--no-memory-sync', action='store_true',
+                         help="Leave this new project out of memory and shared-resource sync. It is "
+                              "otherwise added whatever --tools lists.")
     parser.add_argument('--private-tools', nargs='*', default=[],
                          help="Private tools to opt into - each needs either "
                               "toolkit_private/templates/optins/<name>.json (hook) or "
@@ -350,6 +356,11 @@ def main():
             )
         already_connected_here = config['host_id'] in existing_consumer['hosts']
 
+    # Sync is part of a new registration whatever --tools lists. A registered project keeps what
+    # its registry entry records.
+    if existing_consumer is None and not args.no_memory_sync and SYNC_TOOL not in tools:
+        tools = tools + [SYNC_TOOL]
+
     # Every scaffold - new, reconnect, adoption, new host, or an already-connected host re-running -
     # writes the pointer-indirection form (hub_pointer.md, _hub_dispatch.py, pointer hook commands,
     # the single pointer @import line, pointer-form skill stubs). That is idempotent, so a re-run on a
@@ -423,6 +434,10 @@ def main():
         print(f"Scaffolding consumer '{project_name}' (slug: {slug})")
     print(f"  target : {target_path}")
     print(f"  tools  : {', '.join(tools)}")
+    if SYNC_TOOL in tools:
+        print("  sync   : this project's Claude memory and the shared resources it follows sync "
+              "through the hub" + ('' if config.get('memory_sync') is not False else
+                                   ' (off on this machine: "memory_sync": false)'))
     if private_tools:
         print(f"  private: {', '.join(private_tools)}")
     print(f"  pieces : {', '.join(pieces)}")

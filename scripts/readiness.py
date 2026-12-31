@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_lib import (get_shared_config, parse_hub_pointer, scoped_status_paths,
                         CONSUMER_OWNED_PATHS, FIRST_RUN_FILENAME, missing_template_message)
 from registry_lib import parse_registry
+import sync_status
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 PLACEHOLDER_MARKER = '<!-- FIRST_RUN:'
@@ -187,10 +188,14 @@ def check(project_root):
 
 
 def hub_check():
-    """{project_name: [(status, item, detail), ...]} for every consumer registered on this host."""
+    """{project_name: [(status, item, detail), ...]} for every consumer registered on this host,
+    after a "This hub" entry when the hub's own sync hooks need attention."""
     cfg = get_shared_config(SHARED_ROOT)
     host_id = cfg.get('host_id')
     results = {}
+    own = [('TODO', 'memory sync', p) for p in sync_status.hub(SHARED_ROOT, cfg)]
+    if own:
+        results['This hub'] = own
     if not (SHARED_ROOT.parent / 'consumers').is_dir():
         print(missing_template_message(SHARED_ROOT.parent / 'consumers', "the hub readiness check"))
         return results

@@ -127,7 +127,7 @@ operator moves or modifies these files, the steps that read them break and repor
      named file (a hand edit, not a script-driven repair — the check only detects, per its own
      docstring). Silent (the "no catalog/graph inconsistencies found" line) → say nothing.
    - `readiness.py --hub` — for every consumer registered on this host, what it still needs here
-     (git, uncommitted setup, folder trust / import approval, unfilled overview). `[TODO]`/
+     (git, uncommitted setup, folder trust / import approval, unfilled overview; `This hub` = sync hooks, run its command here). `[TODO]`/
      `[UNKNOWN]` → mention it as the user's to do in that project; `[HUB-MISMATCH]` (registered
      path missing, or no `hub_pointer.md`) → offer `"connect project"` or `"disconnect project"`.
      Silent → say nothing.

@@ -103,7 +103,7 @@ nodes:
   - id: connect_project
     trigger: "connect project"
     context: hub
-    description: "Registers a new (scaffold), existing hand-copied (adopted in place), or already-registered-elsewhere (host-merge) consumer"
+    description: "Registers a new (scaffold), existing hand-copied (adopted in place), or already-registered-elsewhere (host-merge) consumer; a newly registered one gets memory and shared-resource sync unless left out"
     themes: []
 
   - id: disconnect_consumer

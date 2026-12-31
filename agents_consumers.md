@@ -13,10 +13,11 @@ up in the registry (`consumers\<slug>.md`) and floats on this repo's HEAD.
    "<Full Title>" --scope local|multi_machine` (per the question above; default `local`). Writes ALL
    consumer files (`.claude\settings.json`, `CLAUDE.md` with `@import` lines, skeleton
    `project_progress.md`) plus the registry entry. Defaults: opts into
-   `consistency_check`, imports `filing` + `compliance` + `continuity`. Flags (real `argparse`
+   `consistency_check` and `memory_sync_hook`, imports `filing` + `compliance` + `continuity`. Flags (real `argparse`
    form): `--tools` (space-separated list; pass with no values for a consumer with no hooks) for
    which shared tools to opt into, `--private-tools` (space-separated list) for which
-   `toolkit_private\` hooks/skills to opt into, `--no-continuity` to skip the continuity
+   `toolkit_private\` hooks/skills to opt into, `--no-memory-sync` to leave the project out of
+   sync (see "Memory sync" below), `--no-continuity` to skip the continuity
    protocol piece, `--force` to overwrite an existing `CLAUDE.md`/`project_progress.md`. Ends
    with a readiness report (see "What's left after connecting," below).
 2. **Existing (hand-copied) project, never Tower-Crane-shaped** — same `toolkit/scripts/new_consumer.py`
@@ -103,6 +104,12 @@ still on disk is reported for deletion.
    subscription and installs those categories' private skills.
 4. After the run, update the project's "Adopted Shared Resources" listing for them
    (`templates\shared_resources.md`, "Backfilling").
+
+**Memory sync.** Every project not yet in the registry gets `memory_sync_hook`, even when
+`--tools` lists other tools. Tell the user before the run: this project's Claude memory and the
+shared resources it follows will travel through the hub's private remote to their other machines,
+what is pushed stays in that repo's git history, and they can leave the project out
+(`--no-memory-sync`). A registered project keeps what its registry entry records.
 
 Either path: run `toolkit/scripts/check_tower_crane.py` to confirm the consumer validates clean.
 

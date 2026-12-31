@@ -1,5 +1,4 @@
 {
-  "audience": "On trial - not offered to projects yet",
   "hooks": {
     "PostToolUse": [
       {
