@@ -530,6 +530,29 @@ def test_first_arrival(tmp):
     check('arrival: said once', 'added to this project' not in said, said)
     check('arrival: note given once', 'just added' not in context[-1], context[-1])
 
+    folder = ms.memory_folder(project, two.claude)
+    copy = folder / 'tc_shared_rank.md'
+    (folder / 'own.md').write_text(NOTE.format('own', 'o'), encoding='utf-8')
+    run('SessionStart', source='startup')  # a new note is rewritten by its first sync
+    old = time.time() - 90 * 86400
+    for path in (copy, folder / 'own.md'):
+        os.utime(path, (old, old))
+    text = copy.read_bytes()
+    run('SessionStart', source='startup')
+    check('session start: copy dated now', time.time() - copy.stat().st_mtime < 3600)
+    check('session start: copy text unchanged', copy.read_bytes() == text)
+    check('session start: own memory keeps its date',
+          time.time() - (folder / 'own.md').stat().st_mtime > 80 * 86400)
+
+    hub_log = two.hub / 'memory' / '.state' / 'hook.log'
+    logged = hub_log.read_text(encoding='utf-8')
+    run('FileChanged', event='change', file_path=str(copy))
+    check('watcher: a redated copy starts no sync', hub_log.read_text(encoding='utf-8') == logged)
+    copy.write_text(copy.read_text(encoding='utf-8') + '\nedited here\n', encoding='utf-8')
+    run('FileChanged', event='change', file_path=str(copy))
+    check('watcher: an edited copy still syncs',
+          'edited here' in (two.hub / 'shared_resources' / 'rank.md').read_text(encoding='utf-8'))
+
 
 def test_uninstall(tmp):
     bare, one, two = make_pair(tmp)

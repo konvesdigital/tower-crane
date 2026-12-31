@@ -516,6 +516,9 @@ def handle(event, hub_root, host, claude):
         entry = inside(path, Path(hub_root) / ms.RESOURCES)
         if event.get('event') == 'unlink' or (name is None and entry is None):
             return None
+        # Another session's start dates every copy; that is no edit and needs no sync.
+        if name and shared_copy.is_copy(name) and shared_copy.unedited(hub_root, slug, path):
+            return None
         # For memory a push merges what it finds, so there is no separate pull. A shared resource
         # is checked against GitHub first, so an edit meets the current version.
         messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("event")}',
@@ -533,6 +536,7 @@ def handle(event, hub_root, host, claude):
     before = rules_text(claude)
     messages = sync(hub_root, host, claude, slug, folder, f'{kind} {event.get("source")}',
                     pull=False, push=False)
+    shared_copy.refresh_dates(folder)
     waiting = take_notices(hub_root, slug)
     # Push and connection trouble is left for the first message, which finds out if it still holds.
     keep_notices(hub_root, slug, [m for m in waiting if m.startswith(TRANSIENT_TAGS)])

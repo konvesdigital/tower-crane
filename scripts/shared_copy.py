@@ -18,9 +18,12 @@ The entry in shared_resources\\ is the source. A record of what was last copied
                                    copy's version is kept in memory\\_conflicts\\ to be redone
   copy deleted                     restored: one project's deletion does not remove the resource
   entry gone or no longer followed the copy is removed (an edited one is kept in _conflicts first)
+
+At session start the hook also sets each copy's modification time to now.
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -59,6 +62,33 @@ def set_description(hub_root, file, description):
 
 def is_copy(name):
     return name.startswith(PREFIX)
+
+
+def refresh_dates(folder):
+    """Set each copy's modification time to now, content unchanged: Claude Code marks a memory file
+    a few days old as possibly outdated, and a shared resource is always current."""
+    for path in Path(folder).glob(PREFIX + '*.md'):
+        try:
+            os.utime(path)
+        except OSError:  # an old date is no reason to stop a session
+            pass
+
+
+def unedited(hub_root, slug, path):
+    """Whether a copy holds what was last written to it, so a change seen on it is only its date.
+    A category list is generated, so it has nothing to send back either."""
+    path = Path(path)
+    if path.name.startswith(LIST_PREFIX):
+        return True
+    try:
+        record = json.loads((Path(hub_root) / ms.STORE / '.state' / f'copies-{slug}.json')
+                            .read_text(encoding='utf-8'))
+        was = ms._unpack(record['files']).get(path.name)
+        text = ms.read_text(path)
+    except (OSError, ValueError, KeyError):
+        return False
+    return (_same(body_of(text), was)
+            and description_of(text) == record.get('heads', {}).get(path.name, '').strip())
 
 
 def settings(hub_root):
