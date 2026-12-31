@@ -35,7 +35,7 @@ from config_lib import (
     merge_bash_allowlist, dead_hook_tools, strip_dead_hooks,
     find_block_region, render_claude_md_block, load_exceptions, save_exceptions,
     TC_IN_USE_HEADING, WORKFLOW_HEADING, DISCONNECTED_HEADING, HUB_POINTER_IMPORT_LINE,
-    ADOPTED_SHARED_RESOURCES_NONE, ADOPTED_LISTING_ANCHOR, EXCEPTIONS_RELPATH,
+    LEGACY_ADOPTED_HEADING, EXCEPTIONS_RELPATH,
     parse_hub_pointer, HUB_POINTER_RELPATH,
 )
 from registry_lib import parse_registry, host_path
@@ -403,8 +403,7 @@ def optional_note(names):
 
 _TOOL_BULLET_RE = re.compile(r'(?m)^- `([^`]+)` - ')
 _WIRED_RE = re.compile(r'Opted-in tools \(wired (\d{4}-\d{2}-\d{2})\)')
-_LISTING_RE = re.compile(r'(?m)^' + re.escape(ADOPTED_LISTING_ANCHOR))
-_SENTINEL = '\x00ADOPTED\x00'
+_LEGACY_RE = re.compile(r'(?m)^' + re.escape(LEGACY_ADOPTED_HEADING) + r'[ \t]*$')
 KEEP_WARNING = ("Tower Crane may not behave 100% as expected with this custom text kept in "
                 "CLAUDE.md.")
 
@@ -441,7 +440,7 @@ def _analyze_block(project_root):
 
     # Slot values, all read from the existing block so the result is identical wherever it runs:
     # tools = the block's own bullets minus retired ones; date = its wired date; imports = its own
-    # '@' lines (other mechanisms - apply_piece, relocate - own those); listing = verbatim.
+    # '@' lines (other mechanisms - apply_piece, relocate - own those); listing = a legacy adopted section, verbatim.
     wf_idx = core.find(WORKFLOW_HEADING)
     tools_zone = core[:wf_idx] if wf_idx != -1 else core
     tools = [t for t in _TOOL_BULLET_RE.findall(tools_zone) if _tool_still_exists(t)]
@@ -451,15 +450,10 @@ def _analyze_block(project_root):
         if wf_idx != -1 else []
     imports = '\n'.join(import_lines) if import_lines else HUB_POINTER_IMPORT_LINE
 
-    lm = _LISTING_RE.search(core)
-    if lm:
-        listing = core[lm.start():]
-        head = core[:lm.start()]
-        expected = render_claude_md_block(tools, wired, _SENTINEL, imports).split(_SENTINEL)[0]
-    else:
-        listing = None
-        head = core
-        expected = render_claude_md_block(tools, wired, ADOPTED_SHARED_RESOURCES_NONE, imports)
+    lm = _LEGACY_RE.search(core)
+    listing = core[lm.start():] if lm else None
+    head = core[:lm.start()] if lm else core
+    expected = render_claude_md_block(tools, wired, imports)
 
     head_lines = head.rstrip().split('\n')
     exp_lines = expected.rstrip().split('\n')

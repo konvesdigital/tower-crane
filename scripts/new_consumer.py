@@ -50,7 +50,7 @@ from config_lib import (
     write_new_connection_files, collapse_imports_to_pointer, ensure_local_read_rule, commit_hub_changes,
     commit_consumer_changes, path_is_clean, commit_consumer_progress_note, scoped_status_paths,
     sync_consumer_repo, merge_bash_allowlist,
-    render_claude_md_block, consumer_claude_md_template, ADOPTED_SHARED_RESOURCES_NONE,
+    render_claude_md_block, consumer_claude_md_template,
 )
 import registry_lib
 import shared_copy
@@ -69,7 +69,7 @@ PRIVATE_ROOT = PROJECT_ROOT / 'toolkit_private'
 PRIVATE_OPTINS_DIR = PRIVATE_ROOT / 'templates' / 'optins'
 PRIVATE_SKILLS_DIR = PRIVATE_ROOT / 'templates' / 'skills'
 
-# TOOL_BLURBS and ADOPTED_SHARED_RESOURCES_NONE now live in config_lib.py, next to the renderer
+# TOOL_BLURBS now lives in config_lib.py, next to the renderer
 # (render_claude_md_block) that both this scaffolder and the CLAUDE.md block patcher use.
 
 # Toolkit-governed Track-1 skill pieces: a piece name in here is scaffolded as one or more
@@ -566,7 +566,7 @@ def main():
             text, _ = strip_disconnected_section(claude_md_path.read_text(encoding='utf-8'))
         else:
             text = claude_md_path.read_text(encoding='utf-8')
-        live_sections = render_claude_md_block(tools, scaffold_date, ADOPTED_SHARED_RESOURCES_NONE,
+        live_sections = render_claude_md_block(tools, scaffold_date,
                                                protocol_imports)
         text = text.rstrip('\n') + '\n\n' + live_sections
         write_utf8(claude_md_path, text)
@@ -593,7 +593,7 @@ def main():
         # the two live sections come from the same renderer the block patcher uses.
         head, _ = consumer_claude_md_template()
         claude_md = (head.replace('{{PROJECT_NAME}}', project_name)
-                     + render_claude_md_block(tools, scaffold_date, ADOPTED_SHARED_RESOURCES_NONE,
+                     + render_claude_md_block(tools, scaffold_date,
                                               protocol_imports))
         write_utf8(claude_md_path, claude_md)
         print(f"  wrote  {claude_md_path}")

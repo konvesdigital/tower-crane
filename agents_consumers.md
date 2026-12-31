@@ -102,8 +102,6 @@ still on disk is reported for deletion.
    suggesting those the files point to. None is a valid answer.
 3. Pass the answer as `--categories <names>` on the `new_consumer.py` run. It records the
    subscription and installs those categories' private skills.
-4. After the run, update the project's "Adopted Shared Resources" listing for them
-   (`templates\shared_resources.md`, "Backfilling").
 
 **Memory sync.** Every project not yet in the registry gets `memory_sync_hook`, even when
 `--tools` lists other tools. Tell the user before the run: this project's Claude memory and the

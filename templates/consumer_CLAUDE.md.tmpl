@@ -12,15 +12,6 @@ Substitution tokens the scaffolder replaces:
   {{PROJECT_NAME}}              - full title in Title Case (e.g. "My Cool Project")
   {{DATE}}                      - scaffold date, YYYY-MM-DD
   {{SHARED_TOOLS_LIST}}         - bullet list of opted-in tools (or a "none yet" line)
-  {{ADOPTED_SHARED_RESOURCES}}  - the "what's been adopted" LISTING under Adopted Shared
-                                  Resources' own fixed general paragraph (below) - a "none yet"
-                                  line, or real Tier 1/Tier 2 content - mechanically maintained by
-                                  shared_resources.md's Apply/Forget procedures from here on. The
-                                  general paragraph itself is fixed template text, never a
-                                  substitution target and never edited by Apply/Forget - it's
-                                  true regardless of what (if anything) is adopted, so it's part of
-                                  the scaffold, not conditionally written later (see that
-                                  paragraph's own rationale, below).
   {{PROTOCOL_IMPORTS}}          - the single @.claude/hub_pointer.md indirection line (the
                                   reference-indirection pattern) - that gitignored, per-host file
                                   carries the real @import lines for the selected protocol pieces,
@@ -38,17 +29,7 @@ adopting it. `## Tower Crane In Use` must stay the first Tower-Crane-related hea
 full stop - `disconnect_consumer.py`'s `replace_prose_sections()` finds it by literal string
 search and sweeps everything from there through the next `## ` heading after `## Shared Workflow
 Protocol` (or EOF, which is where it lands today, since nothing after that heading is itself a
-`## ` heading). This is why `### Adopted Shared Resources` is a `###` subsection, never its own
-`##` heading - a `##` heading anywhere in [`## Tower Crane In Use`, EOF) either becomes the sweep's
-premature end boundary (if placed after `## Shared Workflow Protocol`) or sits entirely outside the
-sweep (if placed before `## Tower Crane In Use`), either way surviving a disconnect it should not.
-A `###` heading is invisible to that boundary search regardless of where it sits in between, which
-is also why this subsection is ordered general-to-specific, LAST in the file rather than between
-Opted-in tools and Shared Workflow Protocol: `shared_resources` is itself one of the pieces
-imported by Shared Workflow Protocol (a specific kind of shared workflow, in turn a specific
-facility Tower Crane provides), so introducing it before that heading read backwards - specific
-before the general mechanism it's part of. See shared_resources.md's own "Adopted Shared
-Resources" section for the full ordering rationale and the general paragraph's exact text.
+`## ` heading).
 
 Redundancy note: float-on-HEAD (referenced live, not copied, updates arrive automatically) is
 stated exactly once, in Tower Crane In Use's opening sentence, covering everything Tower Crane
@@ -67,9 +48,7 @@ drift back into being said twice.
      skill/shared resource works better imperative ("read X before answering Y", "treat X as
      authoritative for Y") than descriptive ("fires automatically", "needs no manual reference") —
      a Skill fires on the model's own judgment, not a guarantee, and a false automatic-coverage
-     claim licenses silently skipping verification. (Any `shared_resources` adoption is covered
-     by "Adopted Shared Resources," below, via `shared_resources.md`'s Apply procedure — don't
-     hand-author anything about it here.) Delete this comment when done. -->
+     claim licenses silently skipping verification. Delete this comment when done. -->
 _Agent directives go here (`resume` flags this placeholder until it's filled in)._
 
 ## Tower Crane In Use
@@ -117,19 +96,3 @@ shared checker will note the drift but won't block it) — not durable across a 
 registry-update note if it needs to stick.
 
 {{PROTOCOL_IMPORTS}}
-
-### Adopted Shared Resources
-
-One of the pieces above, `shared_resources`, governs a cross-project reference library the
-operator maintains centrally in the hub and reuses across projects — search, adopt, save, and
-retrieval all follow that piece's own mechanism.
-
-1. **General directive.** If a shared resource has been opted into, consult it whenever the
-   current question is relevant to its topic.
-2. **Project-defining directive.** If an opted-in shared resource is project-defining, default to
-   consulting it before gathering other information or answering — do not first judge whether the
-   question is "relevant enough" to warrant the check; treat the check itself as the default
-   action, not a conditional one. This default governs only *whether* to consult the resource, not
-   *which part* of it to read — leave that selection to the resource's own skill(s)/mechanism.
-
-{{ADOPTED_SHARED_RESOURCES}}

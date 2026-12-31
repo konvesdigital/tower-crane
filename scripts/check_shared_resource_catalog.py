@@ -185,8 +185,7 @@ def check_identity_eligible_declared(rows, identity_eligible):
         else:
             results.append(('UNDECLARED', category,
                 f'Claude has no answer for whether "{category}" can ever define a project\'s '
-                f'identity (the "Adopted Shared Resources" tiered directive can\'t apply Tier 1 to '
-                f'it either way until this is set). Fix: add "{category}" to '
+                f'identity. Fix: add "{category}" to '
                 'resource_relationships.yaml\'s identity_eligible: block (true or false).'))
     return results
 

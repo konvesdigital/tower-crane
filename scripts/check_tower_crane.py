@@ -225,18 +225,19 @@ def invoke_block_patcher_tests():
     print()
     print("--- Pass A: CLAUDE.md block patcher ---")
     import scan_consumer_update as scu
-    from config_lib import (render_claude_md_block, load_exceptions, EXCEPTIONS_RELPATH,
-                            ADOPTED_SHARED_RESOURCES_NONE)
+    from config_lib import render_claude_md_block, load_exceptions, EXCEPTIONS_RELPATH
 
     def ok(name, cond, why=''):
         report('PASS' if cond else 'FAIL', f"block patcher / {name}" + ('' if cond else f" : {why}"))
 
-    adopted = '**Shared resources adopted for this project:** `foo`.'
+    missing_para = "If it doesn't exist, the following may still be present"
     clean = ("# Project: T\n\nDirectives here.\n\n"
-             + render_claude_md_block(['consistency_check'], '2026-01-01', adopted, HUB_POINTER_IMPORT_LINE))
-    stale = (clean.replace("Don't guess.", "Guess freely.", 1)
-                  .replace("### Adopted Shared Resources\n\n", "", 1)
-                  .replace("1. **General directive.**", "1. **General rule.**", 1))
+             + render_claude_md_block(['consistency_check'], '2026-01-01', HUB_POINTER_IMPORT_LINE))
+    assert missing_para in clean
+    stale = '\n\n'.join(p for p in clean.split('\n\n') if not p.startswith(missing_para))
+    stale = (stale.replace("Don't guess.", "Guess freely.", 1)
+                  .replace("The pieces below are imported", "The parts below are imported", 1))
+    legacy = clean.rstrip('\n') + "\n\n### Adopted Shared Resources\n\nOld listing, kept.\n"
 
     tmp = Path(tempfile.mkdtemp(prefix='tc_block_'))
     try:
@@ -252,6 +253,9 @@ def invoke_block_patcher_tests():
         def block_items(root):
             return [i for i in scu.scan_block(root)[0] if i['category'] == 'claude_md_block']
 
+        r = project('legacy', legacy)
+        ok('an existing adopted section is left alone', scu.scan_block(r) == ([], 0))
+
         # clean block: nothing offered, no reminder
         r = project('clean', clean)
         ok('clean block has no deviations', scu.scan_block(r) == ([], 0))
@@ -262,7 +266,7 @@ def invoke_block_patcher_tests():
         items = block_items(r)
         ok('stale block yields 3 deviations', len(items) == 3, f"got {len(items)}")
         scu.apply_block_items(r, items, [])
-        ok('patch all restores the template text exactly (adopted listing carried over)', md(r) == clean)
+        ok('patch all restores the template text exactly', md(r) == clean)
         ok('patched block rescans clean', scu.scan_block(r) == ([], 0))
 
         # keep one: recorded, warned, not re-offered, reminder printed, others patched
@@ -271,7 +275,7 @@ def invoke_block_patcher_tests():
         kept = [i for i in items if 'Guess freely' in i['cur_text']]
         rest = [i for i in items if i not in kept]
         scu.apply_block_items(r, rest, kept)
-        ok('kept text stays in CLAUDE.md', 'Guess freely' in md(r) and 'General rule' not in md(r))
+        ok('kept text stays in CLAUDE.md', 'Guess freely' in md(r) and 'The parts below' not in md(r))
         left, live = scu.scan_block(r)
         ok('kept deviation is settled, not re-offered', left == [] and live == 1, f"left={len(left)} live={live}")
         ok('reminder line names the exception count',
@@ -314,7 +318,7 @@ def invoke_block_patcher_tests():
         guess_n = next(n for n, it in enumerate(items, 1) if 'Guess freely' in it['cur_text'])
         uc.do_apply({}, scanned, index, 'all', '2026-01-01', keep_spec=str(guess_n))
         ok('hub: all-but-one patched, one kept',
-           'Guess freely' in md(r) and 'General rule' not in md(r) and scu.scan_block(r)[1] == 1)
+           'Guess freely' in md(r) and 'The parts below' not in md(r) and scu.scan_block(r)[1] == 1)
         ok('hub: exception file written', len(load_exceptions(r)[0]) == 1)
 
         # false positives the scan must not report (pointer-form pieces, audience-restricted hooks)
@@ -338,7 +342,7 @@ def invoke_block_patcher_tests():
         groups = sorted(scu.item_group(i) for i in block_items(r))
         ok('block findings split into remove / replace / add',
            groups.count('replace') == 2 and groups.count('add') == 1, f"got {groups}")
-        r = project('groups2', clean.replace("### Adopted Shared Resources", "Stray note.\n\n### Adopted Shared Resources", 1))
+        r = project('groups2', clean.replace("## Shared Workflow Protocol", "Stray note.\n\n## Shared Workflow Protocol", 1))
         ok('text the template lacks nothing for is a REMOVE finding',
            [scu.item_group(i) for i in block_items(r)] == ['remove'])
         ok('items print in group order (remove, replace, add)',

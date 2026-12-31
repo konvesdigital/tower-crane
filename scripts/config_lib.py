@@ -984,10 +984,9 @@ TOOL_BLURBS = {
 }
 TOOL_BLURB_FALLBACK = 'see tower_crane MENU.md.'
 
-# The "Adopted Shared Resources" subsection's general paragraph is fixed template text; this is only
-# the "what's been adopted" LISTING underneath it, which shared_resources.md's Apply/Forget own.
-ADOPTED_SHARED_RESOURCES_NONE = '**Shared resources adopted for this project:** _None yet._'
-ADOPTED_LISTING_ANCHOR = '**Shared resources adopted for this project:**'
+# A subsection the template no longer writes. A project that already has one keeps it: the block
+# patcher carries it over unchanged and never flags it.
+LEGACY_ADOPTED_HEADING = '### Adopted Shared Resources'
 NO_TOOLS_LINE = '_No shared tools opted in yet._'
 
 _CONSUMER_TMPL_PATH = Path(__file__).resolve().parent.parent / 'templates' / 'consumer_CLAUDE.md.tmpl'
@@ -1020,11 +1019,11 @@ def consumer_claude_md_template():
     tmpl = re.sub(r'^\s*<!--.*?-->\s*', '', tmpl, count=1, flags=re.DOTALL)
     idx = tmpl.find(TC_IN_USE_HEADING)
     if idx == -1:
-        return '', f"{TC_IN_USE_HEADING}\n\n{WORKFLOW_HEADING}\n\n{{{{ADOPTED_SHARED_RESOURCES}}}}\n"
+        return '', f"{TC_IN_USE_HEADING}\n\n{WORKFLOW_HEADING}\n"
     return tmpl[:idx], tmpl[idx:]
 
 
-def render_claude_md_block(tools, date, adopted, protocol_imports):
+def render_claude_md_block(tools, date, protocol_imports):
     """The two live sections exactly as the current template produces them. The one renderer used
     by new_consumer.py (scaffold/reconnect/adoption) and by the block patcher, so they cannot
     disagree. `tools` is a list of tool names."""
@@ -1033,7 +1032,6 @@ def render_claude_md_block(tools, date, adopted, protocol_imports):
     _, live = consumer_claude_md_template()
     return (live.replace('{{DATE}}', date)
                 .replace('{{SHARED_TOOLS_LIST}}', tools_list)
-                .replace('{{ADOPTED_SHARED_RESOURCES}}', adopted)
                 .replace('{{PROTOCOL_IMPORTS}}', protocol_imports))
 
 

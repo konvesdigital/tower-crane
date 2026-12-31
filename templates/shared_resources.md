@@ -28,8 +28,8 @@ Status`). `Category`/`Tier` are optional metadata
 `shared_resources\resource_relationships.yaml`, holds typed edges between entries plus each
 Category's situational-tier circumstance definitions. See "Saving" and "Retrieval" below for how
 these get written and read; an entry with no Category is unaffected by any of this.
-Retrieval runs through the Category skills and the scaffolded `CLAUDE.md` "Adopted Shared
-Resources" directive; there is no keyword hook.
+Retrieval runs through the Category skills and the copies the memory sync puts in a project; there
+is no keyword hook.
 
 - **`reference`** — passive, read-on-demand domain knowledge (methodology, facts). Using one means
   reading it, or `@import`ing it if it's plain prose with no spaced paths.
@@ -109,13 +109,8 @@ organizational scheme applied on top of it.
 1. **Classify** — `kind`, `Category`, one-line description. `Category` is free text, discovered by
    checking whether any other `CATALOG.md` row already carries it — no separate registry lists
    valid values. No Category is a legitimate answer (leaves both columns blank, unaffected by
-   everything below). **If this save introduces a Category no existing `CATALOG.md` row already
-   carries, also ask:** *"Should resources in `[Category]` be able to define a project's identity
-   once comprehensively adopted (a strong 'treat this as authoritative' directive in `CLAUDE.md`),
-   or is this a utility/occasional category?"* ("Adopted Shared Resources," below, needs this
-   answered once per Category — it's never inferred later from adoption counts, since a
-   single-member category would otherwise wrongly read as "100% adopted" the instant anyone
-   touches it.) Answer stored as `identity_eligible` — see step 6.
+   everything below). A new Category also gets `<Category>: false` under
+   `identity_eligible:` (step 6); don't ask about it.
 2. **Circumstance** — if this entry has a Category, ask: *"Should Claude know this always, in
    `[Category]` contexts, or only under specific circumstances?"*
    - **Always** → Tier is `Primary`, no entry in `resource_relationships.yaml`'s `tiers:` block
@@ -415,9 +410,7 @@ distinct match.
         `.claude\skills\<name>\SKILL.md` only — never into `toolkit\`. This content is
         private-only by construction: no canonical stub source for it ever lives in the public
         toolkit repo, not even the trigger wording or the target path.
-     6. **Then run the "Adopted Shared Resources" check, below** — every `reference`/`tool` Apply
-        ends here, not just the ones that turn out project-defining.
-     7. **Say where it works.** If the entry carries a `Hosts:` block, tell the user in one line
+     6. **Say where it works.** If the entry carries a `Hosts:` block, tell the user in one line
         which hosts have it (the block's keys). Say that on any other host the skill is installed
         but the resource is not usable until that host is connected: its next `resume` shows
         `[HOST-GAP]` with the "Connect it now" option, which needs the real target placed on that
@@ -426,151 +419,6 @@ distinct match.
    - **`insight`** — see "Insights are different" below; never a plain pointer and not a
      lazily-loaded skill stub either in the `reference`/`tool` sense — an insight is content that
      gets consumed into the project, by a destination decided at apply time.
-
-### Adopted Shared Resources: a directive proportional to how central it is
-
-The skill stub above makes an adopted resource *reachable* (autonomous relevance-matching) — it
-doesn't make the model reach for it. A resource that's genuinely occasional in this project is
-fine relying on that alone (its own vocabulary is unusual enough in everyday conversation that the
-skill's own matching is the right primary tool). A resource — or a whole Category — this project's
-work is actually *about* is not: relying on autonomous triggering alone for something this central
-is exactly the failure mode that motivated this section (a real client SEO question, phrased with
-zero SEO jargon, answered from generic training-data knowledge because nothing backstopped the
-skill's own judgment). So this project's own `CLAUDE.md` carries a `### Adopted Shared Resources`
-subsection, mechanically maintained from the first adoption onward (never hand-edited; treat any
-manual edit found there as drift to reconcile, same as any other mechanically-owned content in
-this mechanism) — every `reference`/`tool` Apply ends by writing/updating its **listing** (below).
-
-**Two parts, only one of them ever changes.** The subsection opens with a **fixed general
-paragraph** — what `shared_resources` is, how adoption works, and the two possible outcomes
-(mandate vs. situational) — true regardless of what's actually been adopted, so it ships as part
-of the scaffolded template itself (`consumer_CLAUDE.md.tmpl`), never written or edited by Apply/
-Forget. Underneath it sits the **listing** — a `_None yet._` roster-line fallback, or a real
-roster line plus, once a Category reaches 100% coverage, a Project-defining paragraph — which is
-the only part Apply/Forget ever touch. This split exists specifically so
-nothing here only reads correctly in one adoption state: a project with zero adoptions, one
-occasional resource, or a fully-adopted defining domain all get the same correct general framing,
-because that framing was never conditional on adoption state to begin with.
-
-**Fixed location, and why it's fixed there specifically:** as the last subsection in the file,
-after `## Shared Workflow Protocol`'s `{{PROTOCOL_IMPORTS}}` line — never before `## Tower Crane In
-Use`, even though this content is itself project-specific like a hand-authored directive. Three
-reasons, all load-bearing:
-1. `## Tower Crane In Use` must stay the first Tower-Crane-related heading in the file — Tower
-   Crane may be adopted mid-lifecycle onto a `CLAUDE.md` that already carries any amount of
-   unrelated hand-authored content (a real, live consumer's `CLAUDE.md` has ten unrelated headings
-   before it), and this mechanism is Tower-Crane-owned content, not the user's own — it belongs
-   after that marker, not ahead of it, same as everything else Tower Crane manages.
-2. **General before specific, all the way down.** `shared_resources` is itself one of the pieces
-   `## Shared Workflow Protocol` imports — a specific kind of shared workflow, which is in turn a
-   specific facility `## Tower Crane In Use` provides. Placing this subsection ahead of `## Shared
-   Workflow Protocol` would introduce the specific mechanism before the general one it belongs to;
-   placing it ahead of `## Tower Crane In Use` entirely would introduce it before Tower Crane
-   itself. Last, after everything more general, is the only position consistent with that ordering
-   — and it's also why the subsection's own internal ordering mirrors it: the fixed general
-   paragraph (what `shared_resources` is, in general) before the listing's own project-specific
-   entries (what *this* project has actually adopted).
-3. `disconnect_consumer.py`'s `replace_prose_sections()` finds the removal boundary by searching
-   for `## Tower Crane In Use` and sweeping to the next `## ` heading after `## Shared Workflow
-   Protocol` (or EOF — where it lands today, since nothing after that heading is itself a `## `
-   heading). A `###` subsection is invisible to that search regardless of where it sits in
-   between, so it's always safely inside the sweep; a sibling `##` heading would either sit
-   entirely outside the sweep (before `## Tower Crane In Use`) or become the sweep's own premature
-   end boundary (right after `## Shared Workflow Protocol`), either way surviving a disconnect that
-   should have removed it.
-
-**The fixed general paragraph, verbatim** (part of `consumer_CLAUDE.md.tmpl` — reproduced here so
-this file's own reasoning above stays checkable against the real text):
-> One of the pieces above, `shared_resources`, governs a cross-project reference library the
-> operator maintains centrally in the hub and reuses across projects — search, adopt, save, and
-> retrieval all follow that piece's own mechanism.
->
-> 1. **General directive.** If a shared resource has been opted into, consult it whenever the
->    current question is relevant to its topic.
-> 2. **Project-defining directive.** If an opted-in shared resource is project-defining, default
->    to consulting it before gathering other information or answering — do not first judge
->    whether the question is "relevant enough" to warrant the check; treat the check itself as the
->    default action, not a conditional one. This default governs only *whether* to consult the
->    resource, not *which part* of it to read — leave that selection to the resource's own
->    skill(s)/mechanism.
-
-**Before computing anything, two gates — both required — decide whether this entry's Category can
-ever be treated as project-defining at all:**
-
-1. **`identity_eligible: true`** for this entry's Category, read from `shared_resources\
-   resource_relationships.yaml`'s `identity_eligible:` block (written at Saving, step 1/6, when the
-   Category was first created). Missing or `false` → this gate fails. No Category at all → this
-   gate fails, trivially (there is nothing to be eligible).
-2. **More than one active `CATALOG.md` entry** in this Category. A 1-member category can't be
-   "comprehensively adopted" in any meaningful sense — 100% of one is degenerate, not a signal.
-
-**If either gate fails**, this entry just joins the roster line (below) with no Project-defining
-paragraph — no percentage of anything gets computed. This is what keeps something like
-`git_permission_allowlist` (an `insight` with no Category at all) from ever being mistaken for
-project-defining, no matter how many other resources this project goes on to adopt.
-
-**If both gates pass, measure Tier coverage, not entry coverage.** The adoption unit in this
-mechanism is a *skill* (Saving step 7's Category-level fallback, or a narrower Tier-scoped skill
-split out of it), and a single skill can legitimately cover every entry in a whole Tier — or, for
-the fallback, the whole Category — live off `CATALOG.md`/`resource_relationships.yaml`, with no
-per-entry adoption step at all. Counting individual `CATALOG.md` rows would wrongly read a
-one-skill, whole-category fallback adoption as a sliver of coverage. Instead:
-
-- **Denominator**: every distinct `Tier` value with at least one active `CATALOG.md` entry in this
-  Category (e.g. a Category with Primary, Evaluation, Planning, and Process Tiers has a
-  denominator of 4).
-- **Numerator**: how many of those Tiers this project has an adopted skill actually covering.
-  Read this project's own `.claude\skills\*\SKILL.md` stubs tagged with this Category (`category:`
-  frontmatter) to see which Tier(s) each one's own scope names — a Category's first-ever skill is
-  typically the whole-Category fallback and covers every Tier by itself; a later-split Tier-scoped
-  skill covers just its own (see "Discovery: search or browse, then select, then apply" and Saving
-  step 7 for how these get built). A `private_categories:` subscription counts as covering every
-  Tier at once, present and future, the same as the fallback. Include the entry/skill just applied.
-
-**The listing has two pieces, both mechanically maintained:**
-- **Roster line** — always present once at least one resource is adopted, superseding the
-  `_None yet._` fallback the scaffolder writes:
-  > **Shared resources adopted for this project:** {{ADOPTED_RESOURCES}}.
-
-  where `{{ADOPTED_RESOURCES}}` is every currently-adopted resource's own identifier (its skill
-  name where adoption produced one, else its `CATALOG.md` entry name), comma-separated and each in
-  backticks — regardless of Tier 1/Tier 2 status. Every Apply appends this entry's identifier to
-  the existing list (order doesn't matter); every Forget removes it (see "Forgetting," below).
-- **Project-defining paragraph** — present only when at least one Category has reached 100% Tier
-  coverage (below); absent entirely otherwise, since Tier 2 items need nothing beyond the roster
-  line above and the general paragraph's own "General directive." No separate per-resource topic
-  sentence for Tier 2 items — the roster line's name plus the resource's own skill/mechanism is
-  enough for the general directive to act on; don't add one back.
-
-- **100%** — draft the Project-defining paragraph and show it for confirmation before writing, same
-  discipline as every other write in this mechanism. The general paragraph above already covers
-  *why* a missed trigger matters and what the mandate directive requires — this paragraph only
-  needs to name the domain and scope the assumption:
-  > **Project-defining shared resource(s) for this project:** {{CATEGORY}}, reached via the skills
-  > above. Assume most matters discussed in this project are at least adjacent to this resource
-  > unless the session's topic clearly falls outside its domain.
-  >
-  > If a real decision turns on a principle no existing entry covers, say so explicitly rather than
-  > filling the gap silently — that's the moment to save a new entry, not reason around quietly.
-
-  If more than one Category has independently reached 100%, list them comma-separated after the
-  label (`{{CATEGORY_1}}, {{CATEGORY_2}}, reached via the skills above.`) rather than writing a
-  separate paragraph per Category — one shared closing sentence covers all of them (this mechanism
-  favors speed over precision). If this
-  Category is newly reaching 100% and the Project-defining paragraph doesn't exist yet, add it;
-  the roster line itself never needed to change to get here, so there is nothing to consolidate.
-- **A large majority but not all** (rule of thumb: roughly four-fifths or more, or "all but one" of
-  a small Tier count) — draft nothing beyond the roster-line addition. Ask directly whether this
-  project's identity centers on the Category; if so, name the specific not-yet-covered Tier(s) and
-  offer to adopt a skill for each (each adoption re-runs this same check). Only write the
-  Project-defining paragraph once coverage actually reaches 100%, whether via this prompt or
-  independently later.
-- **Below that** — the entry's identifier joins the roster line and nothing else is written.
-
-A `private_categories:` subscription grant is a parallel trigger point for this same check, not a
-separate mechanism — subscribing to a Category is an instant path to 100% coverage of it (present
-and future entries alike), so it runs the same two gates and, if both pass, drafts the same
-Project-defining paragraph.
 
 ### Forgetting
 
@@ -583,46 +431,6 @@ Use it when a resource was adopted for a one-off task and is now just `CLAUDE.md
 reset this project's behavior back to before adoption. If Claude's advice in some domain seems
 off, checking whether a relevant resource was ever adopted (via browse's in-use indicator) — and
 forgetting it if it's stale — is a reasonable first move.
-
-**Also update `### Adopted Shared Resources`'s listing** (see above — never its fixed general
-paragraph, which stays exactly as scaffolded regardless of what's adopted): remove this entry's
-identifier from the roster line, and, if it was part of a Category currently covered by the
-Project-defining paragraph, recompute that Category's Tier coverage — dropping below 100% removes
-the Category from the Project-defining paragraph (or removes the paragraph entirely if no Category
-still qualifies), while the forgotten entry's identifier simply disappears from the roster line
-along with it. If this project's last shared_resources adoption anywhere is forgotten, revert the
-roster line to its scaffolded fallback (`**Shared resources adopted for this project:** _None
-yet._`) — the general paragraph above it and the `### Adopted Shared Resources` heading itself
-never change.
-
-### Backfilling "Adopted Shared Resources" for pre-existing adoptions
-
-A one-time retrofit, for this reason: "Adopted Shared Resources" only runs
-*during* an Apply or a `private_categories:` grant, so any resource a project adopted before this
-mechanism existed has no line/paragraph for it yet, and nothing will ever trigger the check on its
-own — there's no future Apply coming for something already fully adopted. Triggered by something
-like *"shared resources — backfill Adopted Shared Resources"* (every consumer) or *"...for
-`<consumer>`"* (one project):
-
-0. If this project's `CLAUDE.md` predates this mechanism entirely (scaffolded before `### Adopted
-   Shared Resources` existed, or missing it for any other reason), first add the section itself —
-   the `### Adopted Shared Resources` heading plus its fixed general paragraph, verbatim from
-   `consumer_CLAUDE.md.tmpl`, positioned per "Fixed location" above — before drafting any listing
-   content. Confirm before writing, same as everything else here.
-1. For the project(s) in scope, read its effective adopted set (`private_opted_in:` plus any
-   `private_categories:` subscription's current members) and group by Category.
-2. For each Category with any adoption at all, run the same two gates and the same Tier-coverage
-   computation as Apply's own check, above — reading each adopted `.claude\skills\*\SKILL.md`
-   stub's own scope to determine which Tier(s) it actually covers, never assuming skill-count
-   equals Tier-count (a whole-Category fallback is one skill covering every Tier at once).
-3. Draft the resulting state for the whole project in one pass — the roster line naming every
-   adopted resource, plus a Project-defining paragraph for whichever Category(ies) reach 100% (or
-   none) — and show it for confirmation before writing, same as any other write here. This can
-   *replace* a hand-authored "Adopted Shared Resources" section (or an
-   older CLAUDE.md paragraph pre-dating this mechanism entirely) with the mechanism's own real
-   output — the point of running a backfill is to confirm the mechanical result matches, not to
-   trust a hand-written guess at what it would say.
-4. Write, then propagate once per project (not once per Category).
 
 ### Retrieval Audit — noticing, comparing, and fixing a gap in one pass
 
