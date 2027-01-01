@@ -38,7 +38,7 @@ import shared_resource_news as resources  # noqa: E402
 # Messages the user should see; the rest describe ordinary copying.
 NOTICE_TAGS = ('[CONFLICT]', '[KEPT]', '[HELD]', '[NOT-PUSHED]', '[PULL-BLOCKED]', '[OFFLINE]',
                '[INDEX-FULL]', '[DUPLICATE]', '[FAILED]', '[SHARED-CONFLICT]',
-               '[SHARED-RESTORED]')
+               '[SHARED-RESTORED]', '[ESSENTIAL-MISSING]')
 CARRIED = re.compile(r'\[(TO HUB|FROM HUB|DELETED|REMOVED)\] [^/]+/(\S+?)\.md')
 # A project's first shared resources. Often copied at session start, so it waits like the above.
 ARRIVED = re.compile(r'\[SHARED-ARRIVED\] [^:]+: (.+)')

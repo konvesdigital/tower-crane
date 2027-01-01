@@ -15,7 +15,9 @@ have it too)`. This is the usual way a shared resource is made.
    quoted and show the change before sharing.
 3. For a new category, ask: "Should resources in <category> be able to define what a project is
    about, or is it a utility or occasional category?" Pass the answer as `--defines yes` or `no`.
-4. `share --project <slug> --note <name> --to <target>`. The note moves into the shared resource, so
+4. For a category other than "Always loaded", ask: "Essential, loaded in full where <category> is the
+   project's subject, or opened when needed?" Pass `--essential yes` or `no`.
+5. `share --project <slug> --note <name> --to <target>`. The note moves into the shared resource, so
    it is stored once; the project follows that category and gets it back as a copy.
 
 A path on this machine cannot go in a shared entry. For a script or folder, or for a workflow habit
@@ -42,7 +44,9 @@ Yes: `subject --project <slug> --category <category> --state on`. No: leave it; 
 | Claude to treat the project as being about a category it follows (or stop) | `subject --project <slug> --category <name> --state on` (`off`) |
 | sync off (or on) for one project | `sync --project <slug> --state off` |
 | sync off (or on) for this machine | `toolkit/scripts/memory_sync.py --off` / `--on` |
-| an entry always loaded in full where its category is followed | `core add <file>` to preview, then `--yes` |
+| an entry loaded in full where its category is the subject | `core add <file> --project <slug>` to preview, then `--yes` (`core remove <file>` undoes it) |
+| a file outside the hub loaded with an essential entry | a `**Loads with it:** <file>, ...` line in the entry; names are relative to its `Hosts:` path |
+| something to always apply in one project only | a sentence in that note's `MEMORY.md` line; longer, a file in the project's `.claude/rules/` |
 | entries of a category checked against online sources when used | `online-check --category <name> --state on` |
 | to review memories worth sharing, including repeats | `memories` |
 
@@ -50,7 +54,11 @@ Off puts things back: copies, the header lines added to notes and the generated 
 Memory notes stay, and so does whatever was already pushed to GitHub, history included. Say that
 before turning sync on for something.
 
-**Core** means needed on almost every task in a project, not merely always true. Suggest it, show
+On an `[OFFER-FOLLOW]`, `[OFFER-SUBJECT]` or `[NOT-LOADED]` line, from `core add` or `share`, make
+that offer to the user. Yes: `follow`, then `subject --state on`.
+
+**Core** (essential) means needed on almost every task in a project about that category, not merely
+always true. The catalog's `Primary` entries are core already. Suggest it, show
 the preview's size, and let the user decide. When a resource failed to surface, improve its
 description first and offer core only after that.
 

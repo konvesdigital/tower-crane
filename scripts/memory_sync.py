@@ -704,7 +704,7 @@ def run_sync(hub_root, host, claude, projects, dry_run=False, use_git=True,
                                          confirm_deletions)
                 messages += shared_copy.sync_copies(
                     hub_root, slug, folder, shared_copy.followed_categories(hub_root, slug),
-                    dry_run, paths.get(slug))
+                    dry_run, paths.get(slug), host)
             except (OSError, ValueError, KeyError) as e:  # one project must not stop the rest
                 messages.append(f'[FAILED] {slug}: {e}.{LOOK}')
         messages += release_disconnected(hub_root, host, projects, dry_run)

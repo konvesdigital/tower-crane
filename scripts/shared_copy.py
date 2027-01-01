@@ -20,6 +20,10 @@ The entry in shared_resources\\ is the source. A record of what was last copied
   entry gone or no longer followed the copy is removed (an edited one is kept in _conflicts first)
 
 At session start the hook also sets each copy's modification time to now.
+
+An essential entry (the catalog's `Primary` tier, or `core add`) is loaded in full, from a generated
+.claude\\rules\\ file, in a project whose subject is its category. A `**Loads with it:** <file>, ...`
+line in the entry loads those files too; they are named relative to this machine's `Hosts:` path.
 """
 
 import json
@@ -28,6 +32,7 @@ import re
 from pathlib import Path
 
 import memory_sync as ms
+from check_shared_resource_refs import parse_hosts_block
 
 PREFIX = 'tc_shared_'
 LIST_PREFIX = PREFIX + 'list_'
@@ -42,6 +47,7 @@ CHECK_LINE = (' Check its claims against current online sources when you use it;
               'without approval.')
 _COPY_HEADER = re.compile(r'^---\nname: ' + PREFIX + r'.*?\n---[ \t]*(?:\n|\Z)', re.M | re.S)
 _SOURCE_BLOCK = re.compile(r'^' + re.escape(SOURCE_LINE) + r'[^\n]*(?:\n\n?|\Z)', re.M)
+_LOADS = re.compile(r'^\*\*Loads with it:\*\*[ \t]*(.+?)[ \t]*$', re.M)
 
 
 def set_description(hub_root, file, description):
@@ -117,17 +123,54 @@ def _exclude(project, pattern):
 
 
 def write_core(project, parts, dry_run=False):
-    """The project's core entries, in the folder Claude Code loads in full."""
+    """The project's essential entries, in the folder Claude Code loads in full. True when the
+    file changed."""
     path = Path(project) / CORE_FILE
     if not parts:
         if path.is_file() and not dry_run:
             path.unlink()
-        return
-    text = ('# Core shared resources (Tower Crane)\n\nThese apply to almost every task here. '
-            'Generated: to change one, edit its copy in memory or ask.\n\n' + '\n\n'.join(parts) + '\n')
-    if not dry_run and (not path.is_file() or ms.read_text(path) != text):
+        return False
+    text = ('# Essential shared resources (Tower Crane)\n\nThese apply to almost every task here and '
+            'are already loaded: do not open them again. Generated: to change one, edit its copy in '
+            'memory, or the named file, or ask.\n\n' + '\n\n'.join(parts) + '\n')
+    if path.is_file() and ms.read_text(path) == text:
+        return False
+    if not dry_run:
         ms.write_text(path, text)
         _exclude(project, CORE_FILE)
+    return True
+
+
+def _plain_text(path):
+    data = Path(path).read_bytes()
+    try:
+        text = data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        text = data.decode('cp1252', errors='replace')
+    return text.replace('\r\n', '\n').strip()
+
+
+def loaded_with(entry, host):
+    """([(name, path, text)], [problem]) for the files an essential entry names."""
+    line = _LOADS.search(entry)
+    names = [n.strip().strip('`') for n in line.group(1).split(',')] if line else []
+    base = parse_hosts_block(entry).get(host, {}).get('path') if names else None
+    found, problems = [], []
+    for name in filter(None, names):
+        if not base:
+            problems.append(f'{name}: its entry has no path for this machine ({host})')
+            continue
+        path = Path(base) / name
+        try:
+            text = _plain_text(path)
+        except OSError:
+            problems.append(f'{name}: not found at {path}')
+            continue
+        if text:
+            found.append((name, path, text))
+        else:
+            problems.append(f'{name}: empty at {path}')
+    return found, problems
 
 
 def subjects(hub_root, slug):
@@ -141,26 +184,22 @@ def subjects(hub_root, slug):
 
 
 def can_define(hub_root, category):
-    """Whether a category may define a project: marked so when it was created, and holding more
-    than one resource."""
+    """Whether a category may define a project: marked so when it was created."""
     try:
         text = ms.read_text(Path(hub_root) / ms.RESOURCES / 'resource_relationships.yaml')
     except OSError:
         return False
     block = re.search(r'^identity_eligible:[ \t]*\n((?:[ \t]+.*\n?)*)', text, re.M)
-    if not block or not re.search(rf'^[ \t]+{re.escape(category)}:[ \t]*true\b', block.group(1),
-                                  re.M | re.I):
-        return False
-    held = [f for f, (_, c, _) in (entries(hub_root) or {}).items()
-            if c.casefold() == category.casefold()]
-    return len(held) > 1
+    return bool(block and re.search(rf'^[ \t]+{re.escape(category)}:[ \t]*true\b', block.group(1),
+                                    re.M | re.I))
 
 
-def write_subject(project, names, dry_run=False):
+def write_subject(project, names, others=(), dry_run=False):
     """Tell Claude what the project is about, so it opens that category's resources without first
-    judging whether a question calls for them. Gone when there is no subject."""
+    judging whether a question calls for them. `others` are the followed categories that are not
+    the subject. Gone when the project follows none."""
     path = Path(project) / SUBJECT_FILE
-    if not names:
+    if not names and not others:
         if path.is_file() and not dry_run:
             path.unlink()
         return
@@ -172,27 +211,45 @@ def write_subject(project, names, dry_run=False):
         "don't first judge whether the question is relevant enough to check. The only choice is "
         'which files\nto open, and when unsure, open it. When a decision rests on a point none of '
         'them covers, say so.\n' for n in names)
+    if others:
+        text += ('\n' if text else '') + (f'Shared resources on {", ".join(others)} are in your memory '
+                                         'index too. Consult them whenever a question is relevant to '
+                                         'one.\n')
     if not dry_run and (not path.is_file() or ms.read_text(path) != text):
         ms.write_text(path, text)
         _exclude(project, SUBJECT_FILE)
 
 
-def entries(hub_root):
-    """{entry file name: (title, category, description)} for the entries that are not archived and
-    whose file is there. None when there is no catalog to read, so nothing is taken as removed."""
+def _rows(hub_root):
+    """The cells of each active catalog entry whose file is there, the file name unquoted. None
+    when there is no catalog to read."""
     catalog = Path(hub_root) / CATALOG
     if not catalog.is_file():
         return None
-    found = {}
+    rows = []
     for line in ms.read_text(catalog).splitlines():
         cells = [c.strip() for c in line.strip().strip('|').split('|')]
         if not line.startswith('|') or len(cells) != 8 or cells[0].casefold() == 'name' or set(cells[0]) <= {'-'}:
             continue
-        title, _, file, category, _, description, _, status = cells
-        file = file.strip('`')
-        if not status.startswith('Archived') and (Path(hub_root) / ms.RESOURCES / file).is_file():
-            found[file] = (title, category, description)
-    return found
+        cells[2] = cells[2].strip('`')
+        if not cells[7].startswith('Archived') and (Path(hub_root) / ms.RESOURCES / cells[2]).is_file():
+            rows.append(cells)
+    return rows
+
+
+def entries(hub_root):
+    """{entry file name: (title, category, description)} for the entries that are not archived and
+    whose file is there. None when there is no catalog to read, so nothing is taken as removed."""
+    rows = _rows(hub_root)
+    return None if rows is None else {c[2]: (c[0], c[3], c[5]) for c in rows}
+
+
+def essentials(hub_root):
+    """The entry files marked essential: the catalog's Primary tier and `core add`, less
+    `core remove`."""
+    chosen = settings(hub_root)
+    primary = {c[2] for c in _rows(hub_root) or [] if c[4].casefold() == 'primary'}
+    return (primary | set(chosen.get('core', []))) - set(chosen.get('not_core', []))
 
 
 def render(hub_root, file, title, description, body, check=False):
@@ -286,7 +343,7 @@ def category_lists(grouped):
     return files, lines
 
 
-def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None):
+def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None, host=None):
     """Bring one project's copies and the entries they came from into step. Returns messages."""
     hub_root, folder = Path(hub_root), Path(folder)
     found = entries(hub_root)
@@ -307,7 +364,10 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None)
     messages, new_base, lines, written = [], {}, [], []
     new_heads, described, grouped = {}, {}, {}
     chosen = settings(hub_root)
-    core_parts, core_files = [], set(chosen.get('core', []))
+    about = [n for n in subjects(hub_root, slug) if n.casefold() in followed]
+    defined = {n.casefold() for n in about}
+    others = [c for c in categories if c.casefold() in followed - defined]
+    core_parts, core_files, unloaded = [], essentials(hub_root), []
     checked = {c.casefold() for c in chosen.get('checked_online', [])}
     after = dict(have)
 
@@ -367,8 +427,13 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None)
         new_base[name] = text
         new_heads[name] = f'{title}: {description}'
         line = f'- [{title}]({name}) - {description}'
-        if file in core_files and project:  # loaded in full, so no index line
-            core_parts.append(f'## {title}\n\nCopy: {folder / name}\n\n{text.strip()}')
+        if project and file in core_files and category.casefold() in defined:  # no index line
+            head = '' if text.lstrip().startswith('#') else f'## {title}\n\n'  # its own will do
+            core_parts.append(f'{head}Copy: {folder / name}\n\n{text.strip()}')
+            extra, problems = loaded_with(text, host)
+            core_parts += [f'### {n}\n\nFile: {p}\n\n{body_text}' for n, p, body_text in extra]
+            core_parts += [f'**Not loaded:** {p}. Say so when it matters.' for p in problems]
+            unloaded += problems
         else:
             lines.append(line)
             grouped.setdefault(category, []).append(line)
@@ -410,9 +475,9 @@ def sync_copies(hub_root, slug, folder, categories, dry_run=False, project=None)
             _commit(hub_root, [file], f'shared resources: {file} edited in {slug}')
         ms.apply_folder(folder, have, after)
         if project:
-            write_core(project, core_parts)
-            write_subject(project, [n for n in subjects(hub_root, slug)
-                                    if n.casefold() in followed], dry_run)
+            if write_core(project, core_parts):  # said once, not at every sync
+                messages += [f'[ESSENTIAL-MISSING] {slug}: {p}' for p in unloaded]
+            write_subject(project, about, others)
         # A MEMORY.md that changed since it was read gets its lines on the next run.
         if new_index != index:
             ms.apply_folder(folder, {ms.INDEX: index} if index_path.is_file() else {},

@@ -118,6 +118,10 @@ def test_core_and_check(tmp):
     sharing.core(one.hub, 'add', 'seo.md', yes=True)
     run(one)
     core_file = project / sc.CORE_FILE
+    check('core: not loaded where its category is not the subject', not core_file.exists()
+          and f'({s.COPY})' in one.index())
+    sharing.set_subject(one.hub, 'proj', 'seo')
+    run(one)
     check('core: loaded in full', core_file.is_file() and 'first' in core_file.read_text())
     check('core: no index line, copy kept', f'({s.COPY})' not in one.index()
           and (one.folder / s.COPY).is_file(), one.index())
@@ -131,11 +135,63 @@ def test_core_and_check(tmp):
           and f'({s.COPY})' in one.index())
 
 
+def test_essentials(tmp):
+    one, two, project = prepare(tmp)
+    core_file, rules = project / sc.CORE_FILE, project / sc.SUBJECT_FILE
+    base = Path(tmp) / 'outside'
+    base.mkdir()
+    (base / 'factors one.txt').write_bytes(b'outside factor \x96 here\r\n')
+    catalog = one.hub / 'shared_resources' / 'CATALOG.md'
+    catalog.write_text(catalog.read_text(encoding='utf-8').replace(
+        '| SEO | |', '| SEO | Primary |'), encoding='utf-8')
+    entry = one.hub / 'shared_resources' / 'seo.md'
+    entry.write_text('# SEO\n\n**Loads with it:** factors one.txt, gone.txt\n**Hosts:**\n  ONE:\n'
+                     f'    path: {base}\n\nfirst\n', encoding='utf-8')
+    run(one)
+    check('follower without the subject: nothing in full', not core_file.exists())
+    check('follower is told to consult it', 'Consult them' in rules.read_text(), rules.read_text())
+
+    sharing.set_subject(one.hub, 'proj', 'seo')
+    messages = run(one)
+    text = core_file.read_text(encoding='utf-8') if core_file.exists() else ''
+    check('Primary loads in full in the subject project', 'first' in text, text)
+    check('the outside file loads with it', 'outside factor' in text, text)
+    check('a missing file is named there and reported',
+          'gone.txt: not found' in text and has(messages, '[ESSENTIAL-MISSING]', 'gone.txt'),
+          (messages, text))
+    check('reported once', not has(run(one), '[ESSENTIAL-MISSING]'))
+    check('subject has no consult line', 'Consult them' not in rules.read_text())
+
+    (base / 'factors one.txt').write_text('changed factor\n', encoding='utf-8')
+    run(one)
+    check('an edit to the outside file arrives', 'changed factor' in core_file.read_text())
+
+    sharing.core(one.hub, 'remove', 'seo.md')
+    run(one)
+    check('core remove unmarks a Primary entry', not core_file.exists()
+          and f'({s.COPY})' in one.index())
+    sharing.core(one.hub, 'add', 'seo.md', yes=True)
+    run(one)
+    check('core add restores it', core_file.exists())
+    offer = sharing.core(one.hub, 'add', 'seo.md', project='proj')
+    check('no offer where it already loads', not has(offer, '[OFFER') and not has(offer, '[NOT-LOADED]'), offer)
+    sharing.set_subject(one.hub, 'proj', 'seo', on=False)
+    offer = sharing.core(one.hub, 'add', 'seo.md', project='proj')
+    check('followed, not subject: subject offered', has(offer, '[OFFER-SUBJECT]'), offer)
+    offer = sharing.core(one.hub, 'add', 'seo.md')
+    check('no project named: says it loads nowhere', has(offer, '[NOT-LOADED]'), offer)
+    sharing.follow(one.hub, 'proj', 'SEO', on=False)
+    offer = sharing.core(one.hub, 'add', 'seo.md', project='proj')
+    check('not followed: follow offered', has(offer, '[OFFER-FOLLOW]'), offer)
+    run(one)
+    check('unfollow removes both files', not core_file.exists() and not rules.exists())
+
+
 def test_subject(tmp):
     one, two, project = prepare(tmp)
     path = project / sc.SUBJECT_FILE
     run(one)
-    check('no subject, no file', not path.exists())
+    check('no subject, no statement', 'subject' not in path.read_text())
     sharing.set_subject(one.hub, 'proj', 'seo')
     run(one)
     check('subject: statement generated', path.is_file()
@@ -160,14 +216,7 @@ def test_define_offer(tmp):
     one, two, project = prepare(tmp)
     rel = one.hub / 'shared_resources' / 'resource_relationships.yaml'
     rel.write_text('identity_eligible:\n  SEO: true\n', encoding='utf-8')
-    held = sum(c == 'SEO' for _, c, _ in sc.entries(one.hub).values())
-    check('one resource is too few to define', held > 1 or not sc.can_define(one.hub, 'SEO'))
-    catalog = one.hub / 'shared_resources' / 'CATALOG.md'
-    (one.hub / 'shared_resources' / 'more.md').write_text('# More\n', encoding='utf-8')
-    catalog.write_text(catalog.read_text(encoding='utf-8').rstrip('\n')
-                       + '\n| More | reference | `more.md` | SEO |  | d | 2026-01-01 |  |\n',
-                       encoding='utf-8')
-    check('eligible with two resources', sc.can_define(one.hub, 'SEO'))
+    check('one resource is enough to define', sc.can_define(one.hub, 'SEO'))
     check('offered', sharing.define_offer(one.hub, 'proj', 'seo')[0].startswith('[CAN-DEFINE]'))
     sharing.set_subject(one.hub, 'proj', 'SEO')
     check('not offered once set', not sharing.define_offer(one.hub, 'proj', 'SEO'))
@@ -191,7 +240,7 @@ def test_views(tmp):
 
 
 if __name__ == '__main__':
-    for case in (test_share, test_share_always_and_paths, test_follow_and_off, test_core_and_check,
+    for case in (test_share, test_share_always_and_paths, test_follow_and_off, test_core_and_check, test_essentials,
                  test_subject, test_define_offer,
                  test_views):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

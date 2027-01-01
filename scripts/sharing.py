@@ -5,16 +5,17 @@ a connected project follows, and shows what is in effect. Claude runs it; the us
 
   show [--project SLUG]                 what is in effect, per project on this machine
   targets --project SLUG                where a note could be shared to
-  share --project SLUG --note NAME --to TARGET [--description TEXT] [--dry-run]
+  share --project SLUG --note NAME --to TARGET [--description TEXT] [--essential yes|no] [--dry-run]
                                         TARGET: always | a category (a new one is created)
   follow | unfollow --project SLUG --category NAME
   subject --project SLUG --category NAME --state on|off
                                         whether the project is mainly about a category it follows;
                                         Claude then consults it by default
   sync --project SLUG --state on|off    memory and shared-resource sync for one project
-  core list | add FILE [--yes] | remove FILE
-                                        core entries load in full in projects following their
-                                        category. `add` without --yes only previews the size
+  core list | add FILE [--project SLUG] [--yes] | remove FILE
+                                        essential ("core") entries load in full in projects
+                                        whose subject is their category. `add` without --yes
+                                        only previews the size
   online-check --category NAME --state on|off
                                         whether entries are checked against online sources when used
   memories                              every project's memory notes, with likely repeats
@@ -208,7 +209,7 @@ def _declare_category(hub_root, category, defines=False):
 
 
 def share(hub_root, host, claude, slug, note, to, description=None, dry_run=False, use_git=True,
-          defines=False):
+          defines=False, essential=False):
     """Move one memory note into shared_resources\\. Returns messages."""
     hub_root = Path(hub_root)
     projects = ms.connected_projects(hub_root, host)
@@ -258,6 +259,9 @@ def share(hub_root, host, claude, slug, note, to, description=None, dry_run=Fals
                                f'{description} | {_today()} |  |\n')
         if category != ALWAYS_NAME:
             _declare_category(hub_root, category, defines)
+            if essential:
+                messages += [m for m in core(hub_root, 'add', file, yes=True)
+                             if not m.startswith('[NOT-LOADED]')]  # offered below, once followed
         # The note now lives in the entry: take it out here and in the hub's copy, and forget it
         # in the record, so this is not mistaken for an accidental loss.
         source.unlink()
@@ -280,9 +284,9 @@ def share(hub_root, host, claude, slug, note, to, description=None, dry_run=Fals
         followed_before = category.casefold() in {
             c.casefold() for c in shared_copy.followed_categories(hub_root, slug)}
         messages.append(follow(hub_root, slug, category))
-        second = sum(c.casefold() == category.casefold()
-                     for _, c, _ in shared_copy.entries(hub_root).values()) == 2
-        if second or not followed_before:
+        if essential:
+            messages += load_offer(hub_root, category, slug)
+        elif not followed_before:
             messages += define_offer(hub_root, slug, category)
         paths.append(f'consumers/{slug}.md')
     elif category != ALWAYS_NAME:
@@ -329,17 +333,41 @@ def followers(hub_root, category):
     return out
 
 
-def core(hub_root, action, file=None, yes=False):
+def subject_projects(hub_root, category):
+    """The projects that load this category's essential entries."""
+    return [slug for slug in followers(hub_root, category) if category.casefold() in
+            {n.casefold() for n in shared_copy.subjects(hub_root, slug)}]
+
+
+def load_offer(hub_root, category, slug=None):
+    """What is still needed for this category's essential entries to load in full."""
+    if slug and slug != ms.HUB_SLUG and registry_path(hub_root, slug).is_file():
+        if category not in shared_copy.followed_categories(hub_root, slug):
+            return [f'[OFFER-FOLLOW] {slug} does not follow {category}, so it receives none of it. '
+                    'Offer to follow it and make it the subject.']
+        if category not in shared_copy.subjects(hub_root, slug):
+            return [f'[OFFER-SUBJECT] {slug} follows {category} but it is not its subject, so this '
+                    'is not loaded in full there. Offer to make it the subject.']
+    if not subject_projects(hub_root, category):
+        return [f'[NOT-LOADED] No project has {category} as its subject, so its essential entries '
+                'load in full nowhere. Ask which project should follow it and take it as subject.']
+    return []
+
+
+def core(hub_root, action, file=None, yes=False, project=None):
     settings = shared_copy.settings(hub_root)
     found = shared_copy.entries(hub_root) or {}
     size = {f: len(ms.read_text(Path(hub_root) / ms.RESOURCES / f).split()) for f in found}
-    chosen = [f for f in settings.get('core', []) if f in found]
+    chosen = [f for f in sorted(shared_copy.essentials(hub_root)) if f in found]
     if action == 'list':
         lines = [f'core: {f} ({found[f][1]}, {size[f]} words; loaded in: '
-                 f'{", ".join(followers(hub_root, found[f][1])) or "no project"})' for f in chosen]
+                 f'{", ".join(subject_projects(hub_root, found[f][1])) or "no project"})'
+                 for f in chosen]
         return lines or ['No core entries.']
     if file not in found:
         raise Refused(f'No active shared resource file named {file}.')
+    added = [f for f in settings.get('core', []) if f != file]
+    removed = [f for f in settings.get('not_core', []) if f != file]
     if action == 'add':
         category = found[file][1]
         if not category or category.casefold() == shared_copy.ALWAYS:
@@ -347,14 +375,16 @@ def core(hub_root, action, file=None, yes=False):
                           'in full.')
         total = sum(size[f] for f in set(chosen) | {file} if found[f][1] == category)
         lines = [f'{file}: {size[file]} words, loaded in full at every session in: '
-                 f'{", ".join(followers(hub_root, category)) or "no project yet"}. '
-                 f'Core entries of {category} would then total {total} words.']
+                 f'{", ".join(subject_projects(hub_root, category)) or "no project yet"}. '
+                 f'Core entries of {category} would then total {total} words, not counting files '
+                 'they load.']
+        lines += load_offer(hub_root, category, project)
         if not yes:
             return lines + ['(preview: nothing written; --yes to apply)']
-        settings['core'] = sorted(set(chosen) | {file})
+        settings['core'], settings['not_core'] = sorted(added + [file]), removed
     else:
         lines = [f'{file} is no longer core.']
-        settings['core'] = [f for f in chosen if f != file]
+        settings['core'], settings['not_core'] = added, sorted(removed + [file])
     shared_copy.write_settings(hub_root, settings)
     return lines
 
@@ -391,7 +421,7 @@ def show(hub_root, host, claude, config, only=None):
     hub_root = Path(hub_root)
     found = shared_copy.entries(hub_root) or {}
     always = sorted(t for t, c, _ in found.values() if c.casefold() == shared_copy.ALWAYS)
-    core_files = shared_copy.settings(hub_root).get('core', [])
+    core_files = sorted(shared_copy.essentials(hub_root))
     checked = shared_copy.settings(hub_root).get('checked_online', [])
     on = ms.switched_on(config)
     lines = [f'Machine {host}: sync {"on" if on else "off (config.local.json)"}',
@@ -409,8 +439,9 @@ def show(hub_root, host, claude, config, only=None):
         notes = [n for n in ms.split_copies(files)[0] if n != ms.INDEX]
         copies = [n for n in files if shared_copy.is_copy(n)
                   and not n.startswith(shared_copy.LIST_PREFIX)]
-        in_core = [f for f in core_files if f in found and found[f][1] in followed]
         about = shared_copy.subjects(hub_root, slug)
+        in_core = [f for f in core_files if f in found and found[f][1] in followed
+                   and found[f][1] in about]
         lines.append(f'{slug}: sync {state}; follows {", ".join(followed) or "no category"}; '
                      f'{"subject: " + ", ".join(about) + "; " if about else ""}'
                      f'{len(notes)} own notes; {len(copies)} shared resources'
@@ -471,8 +502,8 @@ def main():
     for name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'core', 'online-check',
                  'memories', 'originals', 'cloud'):
         p = sub.add_parser(name)
-        if name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'cloud'):
-            p.add_argument('--project', required=name != 'show')
+        if name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'core', 'cloud'):
+            p.add_argument('--project', required=name not in ('show', 'core'))
         if name == 'share':
             p.add_argument('--note', required=True)
             p.add_argument('--to', required=True)
@@ -484,6 +515,8 @@ def main():
             p.add_argument('--category', required=True)
         if name in ('subject', 'sync', 'online-check'):
             p.add_argument('--state', choices=('on', 'off'), required=True)
+        if name == 'share':
+            p.add_argument('--essential', choices=('yes', 'no'), default='no')
         if name == 'core':
             p.add_argument('action', choices=('list', 'add', 'remove'))
             p.add_argument('file', nargs='?')
@@ -504,7 +537,7 @@ def main():
                 raise Refused('Sync is off on this machine.')
             lines = share(hub_root, host, claude, args.project, args.note, args.to,
                           args.description, args.dry_run,
-                          defines=args.defines == 'yes')
+                          defines=args.defines == 'yes', essential=args.essential == 'yes')
         elif args.command in ('follow', 'unfollow', 'subject', 'sync'):
             if args.command == 'sync':
                 set_project_sync(hub_root, args.project, args.state == 'on')
@@ -527,7 +560,7 @@ def main():
                      f'sharing: {args.command} ({args.project})', lines)
         elif args.command in ('core', 'online-check'):
             if args.command == 'core':
-                lines = core(hub_root, args.action, args.file, args.yes)
+                lines = core(hub_root, args.action, args.file, args.yes, args.project)
             else:
                 lines = [online_check(hub_root, args.category, args.state == 'on')]
             _publish(hub_root, host, [ms.RESOURCES], f'shared resources: {args.command}', lines)
