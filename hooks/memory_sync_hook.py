@@ -401,6 +401,23 @@ def sync(hub_root, host, claude, slug, folder, label, **network):
     return messages
 
 
+def gap_offer(hub_root, host, slug):
+    """(lines for the user, text for Claude) about followed tools or folders this machine has no
+    path for. Said at each session's first message until the path is added or ignored."""
+    gaps = shared_copy.host_gaps(hub_root, slug, host)
+    if not gaps:
+        return [], ''
+    script = (Path(__file__).resolve().parent.parent / 'scripts' / 'sharing.py').as_posix()
+    run = f'"{Path(sys.executable).as_posix()}" "{script}"'
+    context = (f'This machine is {host}. These shared resources name something it has no path for:\n'
+               + '\n'.join(f'- {t} ({f}; listed for {", ".join(h)})' for f, t, h in gaps)
+               + '\nDo not search for a copy. Offer the user three choices: connect it (ask for the '
+               f'path on this machine, then `{run} host <file> --path "<path>"`), ignore it here '
+               f'(`{run} ignore <file> --project {slug}`), or decide later.')
+    return ['Not set up on this machine: ' + ', '.join(t for _, t, _ in gaps)
+            + ' (ask Claude to connect or ignore it)'], context
+
+
 def to_redo(lines):
     """Context asking Claude to act on shared-resource edits that could not be merged."""
     found = [line for line in lines if line.startswith('[SHARED-CONFLICT]')]
@@ -497,14 +514,15 @@ def handle(event, hub_root, host, claude):
         lines, received, new_here = report_carried(hub_root, slug)
         resource_lines, resource_context = resource_news(hub_root, slug, project)
         rule_lines, rule_context = rules_news(hub_root, claude, session, before)
-        lines += resource_lines + rule_lines
+        gap_lines, gap_context = gap_offer(hub_root, host, slug)
+        lines += resource_lines + rule_lines + gap_lines
         if any(m.startswith('[OFFLINE]') for m in notices):
             notices.append('GitHub was not checked. Type `resume` to try again.')
         elif any(m.startswith('[PULL-BLOCKED]') for m in notices):
             notices.append("Ask Claude in a hub session to check the hub's git state.")
         context = '\n\n'.join(filter(None, [arrived(folder, slug, received),
                                              arrival_note(folder) if new_here else '',
-                                             resource_context, rule_context,
+                                             resource_context, rule_context, gap_context,
                                              to_redo(notices)]))
         return reply(kind, lines + notices, context)
 

@@ -20,8 +20,14 @@ have it too)`. This is the usual way a shared resource is made.
 5. `share --project <slug> --note <name> --to <target>`. The note moves into the shared resource, so
    it is stored once; the project follows that category and gets it back as a copy.
 
-A path on this machine cannot go in a shared entry. For a script or folder, or for a workflow habit
-saved without a memory note, save it with `shared_resources.md`'s "Saving".
+**A note saying where a tool or folder is:** ask "Share this as a tool on this machine?" Run `share`
+with `--tool-path <folder> --dry-run` (`--kind reference` for a folder of documents), show the entry
+it prints, then run it without `--dry-run`. The path goes under `Hosts:` for this machine, and files
+inside the folder are named from it. One entry holds one folder. Any other machine path is refused:
+reword it. For a workflow habit saved without a memory note, use `shared_resources.md`'s "Saving".
+
+**Not set up on this machine:** offer to connect it (`host <file> --path <path>`, after the user gives
+the path here), ignore it in this project (`ignore <file> --project <slug>`), or decide later.
 
 ### Project-defining categories
 On a `[CAN-DEFINE]` line, or when connecting a project to such a category, show this and ask the
@@ -42,6 +48,7 @@ Yes: `subject --project <slug> --category <category> --state on`. No: leave it; 
 | to see what is in effect | `show`, or `show --project <slug>` for names |
 | a category added or dropped here | `follow` / `unfollow --project <slug> --category <name>` |
 | Claude to treat the project as being about a category it follows (or stop) | `subject --project <slug> --category <name> --state on` (`off`) |
+| to add this machine's path to a tool or folder entry | `host <file> --path <path>` |
 | sync off (or on) for one project | `sync --project <slug> --state off` |
 | sync off (or on) for this machine | `toolkit/scripts/memory_sync.py --off` / `--on` |
 | an entry loaded in full where its category is the subject | `core add <file> --project <slug>` to preview, then `--yes` (`core remove <file>` undoes it) |

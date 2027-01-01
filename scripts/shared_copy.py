@@ -183,6 +183,31 @@ def subjects(hub_root, slug):
     return [n.strip() for n in m.group(1).split(',') if n.strip()] if m else []
 
 
+def ignored_gaps(hub_root, slug):
+    """The `<host>/<entry file>` pairs this project chose not to hear about again."""
+    try:
+        text = ms.read_text(Path(hub_root) / 'consumers' / f'{slug}.md')
+    except OSError:
+        return []
+    m = re.search(r'^ignored_gaps:[ \t]*(.*?)[ \t]*$', text, re.M)
+    return [n.strip() for n in m.group(1).split(',') if n.strip()] if m else []
+
+
+def host_gaps(hub_root, slug, host):
+    """[(entry file, title, machines that have it)] for the entries this project receives that name
+    something on a machine, and not on this one."""
+    followed = {c.casefold() for c in followed_categories(hub_root, slug)} - {ALWAYS}
+    ignored = set(ignored_gaps(hub_root, slug))
+    gaps = []
+    for file, (title, category, _) in sorted((entries(hub_root) or {}).items()):
+        if category.casefold() not in followed or f'{host}/{file}' in ignored:
+            continue
+        hosts = parse_hosts_block(ms.read_text(Path(hub_root) / ms.RESOURCES / file))
+        if hosts and host not in hosts:
+            gaps.append((file, title, sorted(hosts)))
+    return gaps
+
+
 def can_define(hub_root, category):
     """Whether a category may define a project: marked so when it was created."""
     try:

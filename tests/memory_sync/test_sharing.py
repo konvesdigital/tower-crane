@@ -88,6 +88,66 @@ def test_share_always_and_paths(tmp):
     check('a note naming a local path is refused and kept', 'path' in why and note.is_file(), why)
 
 
+def test_tool_and_hosts(tmp):
+    one, two, project = prepare(tmp)
+    tool = Path(tmp) / 'SEO Tools' / 'Key Client'
+    tool.mkdir(parents=True)
+    add_note(one, 'keyword-tool')
+    note = one.folder / 'keyword-tool.md'
+    note.write_text(note.read_text() + f'Folder `{tool}`. Call `{tool}{chr(92)}api.py`, see {tool.as_posix()}/docs.\n',
+                    encoding='utf-8')
+    run(one)
+    share = lambda **kw: sharing.share(one.hub, one.host, one.claude, 'proj', 'keyword-tool', 'SEO', **kw)
+    check('a path is refused without --tool-path', '--tool-path' in refused(share))
+    preview = share(tool_path=str(tool), dry_run=True)
+    check('preview shows the entry and writes nothing', note.is_file() and '**Hosts:**' in preview[-1], preview)
+    share(tool_path=str(tool))
+    entry = one.hub / 'shared_resources' / 'keyword_tool.md'
+    text = entry.read_text(encoding='utf-8')
+    catalog = (one.hub / 'shared_resources' / 'CATALOG.md').read_text(encoding='utf-8')
+    body = text.split('**Saved:**')[1]
+    check('tool entry: path only under Hosts', '**Kind:** tool' in text and f'  ONE:\n    path: {tool}' in text
+          and str(tool) not in body and tool.as_posix() not in body, text)
+    check('files are named from the folder', '`api.py`' in body and ' docs.' in body, body)
+    check('catalog row is a tool with the machine tag', '| tool | `keyword_tool.md`' in catalog
+          and '[ONE only] ' in catalog, catalog)
+
+    check('no gap on the machine that has it', not sc.host_gaps(one.hub, 'proj', 'ONE'))
+    gaps = sc.host_gaps(one.hub, 'proj', 'TWO')
+    check('gap on the other machine', [g[0] for g in gaps] == ['keyword_tool.md'], gaps)
+    sys.path.insert(0, str(Path(sharing.__file__).parent.parent / 'hooks'))
+    import memory_sync_hook as hook
+    lines, context = hook.gap_offer(one.hub, 'TWO', 'proj')
+    check('the session offers the three choices', 'Nofollow rule' in ''.join(lines)
+          and 'host <file> --path' in context and 'ignore <file> --project proj' in context
+          and 'decide later' in context, (lines, context))
+    (one.folder / ms.INDEX).touch()
+    event = {'hook_event_name': 'UserPromptSubmit', 'cwd': str(project), 'session_id': 'x1',
+             'prompt': 'hello'}
+    out = hook.handle(event, one.hub, 'TWO', one.claude) or {}
+    check('first message carries the offer', 'Not set up on this machine' in out.get('systemMessage', ''), out)
+    again = hook.handle(event, one.hub, 'TWO', one.claude) or {}
+    check('a later message does not', 'Not set up' not in again.get('systemMessage', ''), again)
+    sharing.ignore_gap(one.hub, 'TWO', 'proj', 'keyword_tool.md')
+    check('nothing to offer once ignored', hook.gap_offer(one.hub, 'TWO', 'proj') == ([], ''))
+    check('ignored gap is quiet', not sc.host_gaps(one.hub, 'proj', 'TWO'))
+    check('ignoring is per machine', 'TWO/keyword_tool.md' in sc.ignored_gaps(one.hub, 'proj'))
+
+    sharing.add_host(one.hub, 'TWO', 'keyword_tool.md', str(tool))
+    text = entry.read_text(encoding='utf-8')
+    catalog = (one.hub / 'shared_resources' / 'CATALOG.md').read_text(encoding='utf-8')
+    check('second machine added to entry and tag', '  ONE:' in text and '  TWO:' in text
+          and '[ONE, TWO] ' in catalog and '[ONE only]' not in catalog, (text, catalog))
+    sharing.add_host(one.hub, 'TWO', 'keyword_tool.md', str(tool.parent))
+    text = entry.read_text(encoding='utf-8')
+    check('adding again replaces the path', text.count('  TWO:') == 1
+          and f'    path: {tool.parent}\n' in text, text)
+    check('a missing path is refused', 'not a full path' in refused(
+        lambda: sharing.add_host(one.hub, 'TWO', 'keyword_tool.md', str(tool / 'nope'))))
+    check('an entry for any machine is refused', 'any' in refused(
+        lambda: sharing.with_host_path('**Kind:** reference\n**Hosts:** any\n', 'ONE', 'x')))
+
+
 def test_follow_and_off(tmp):
     one, two, project = prepare(tmp)
     add_note(one)
@@ -240,7 +300,7 @@ def test_views(tmp):
 
 
 if __name__ == '__main__':
-    for case in (test_share, test_share_always_and_paths, test_follow_and_off, test_core_and_check, test_essentials,
+    for case in (test_share, test_share_always_and_paths, test_tool_and_hosts, test_follow_and_off, test_core_and_check, test_essentials,
                  test_subject, test_define_offer,
                  test_views):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

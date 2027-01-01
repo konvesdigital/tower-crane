@@ -6,12 +6,15 @@ a connected project follows, and shows what is in effect. Claude runs it; the us
   show [--project SLUG]                 what is in effect, per project on this machine
   targets --project SLUG                where a note could be shared to
   share --project SLUG --note NAME --to TARGET [--description TEXT] [--essential yes|no] [--dry-run]
-                                        TARGET: always | a category (a new one is created)
+        [--tool-path PATH]              TARGET: always | a category (a new one is created).
+                                        --tool-path: the note is about the tool or folder there
   follow | unfollow --project SLUG --category NAME
   subject --project SLUG --category NAME --state on|off
                                         whether the project is mainly about a category it follows;
                                         Claude then consults it by default
   sync --project SLUG --state on|off    memory and shared-resource sync for one project
+  host FILE --path PATH                 record where this machine has what an entry points to
+  ignore FILE --project SLUG            stop saying that this machine lacks it, in this project
   core list | add FILE [--project SLUG] [--yes] | remove FILE
                                         essential ("core") entries load in full in projects
                                         whose subject is their category. `add` without --yes
@@ -38,7 +41,9 @@ import config_lib  # noqa: E402
 import memory_sync as ms  # noqa: E402
 import registry_lib  # noqa: E402
 import shared_copy  # noqa: E402
-from check_shared_resource_catalog import find_absolute_paths  # noqa: E402
+from check_shared_resource_catalog import (LEADING_TAG_RE, expected_host_tag,  # noqa: E402
+                                           find_absolute_paths)
+from check_shared_resource_refs import parse_hosts_block  # noqa: E402
 
 ALWAYS_NAME = 'Always loaded'
 RELATIONSHIPS = 'resource_relationships.yaml'
@@ -151,6 +156,87 @@ def set_project_sync(hub_root, slug, on):
 
 
 # ---------------------------------------------------------------------------------------------
+# What is on which machine
+# ---------------------------------------------------------------------------------------------
+
+def _existing(path):
+    """`path` as an absolute path that is there, or Refused."""
+    found = Path(path).expanduser()
+    if not found.is_absolute() or not found.exists():
+        raise Refused(f'{path} is not a full path to something on this machine.')
+    return str(found)
+
+
+def _tagged(description, hosts):
+    return f'{expected_host_tag(hosts)} {LEADING_TAG_RE.sub("", description).strip()}'
+
+
+def with_host_path(text, host, path):
+    """The entry text with `path` recorded as where `host` has it."""
+    text, newline = text.replace('\r\n', '\n'), '\r\n' if '\r\n' in text else '\n'
+    if re.search(r'^\*\*Hosts:\*\*[ \t]*any\b', text, re.M):
+        raise Refused('This entry is marked `Hosts: any`: it points at nothing on a machine.')
+    block = f'  {host}:\n    path: {path}\n    registered: {_today()}\n'
+    head = re.search(r'^\*\*Hosts:\*\*[ \t]*\n((?:(?:  .*)?\n)*)', text, re.M)
+    if not head:
+        kind = re.search(r'^\*\*Kind:\*\*.*\n', text, re.M)
+        if not kind:
+            raise Refused('This entry has no `**Kind:**` line to write after.')
+        new = text[:kind.end()] + '**Hosts:**\n' + block + text[kind.end():]
+    else:
+        body = head.group(1).rstrip('\n') + '\n' if head.group(1).strip() else ''
+        trailing = head.group(1)[len(body):]
+        body = re.sub(rf'^  {re.escape(host)}:[ \t]*\n(?:    .*\n)*', '', body, flags=re.M)
+        new = text[:head.start(1)] + body + block + trailing + text[head.end(1):]
+    return new.replace('\n', newline)
+
+
+def add_host(hub_root, host, file, path):
+    """Record this machine's path in the entry and in the catalog row's machine tag."""
+    found = shared_copy.entries(hub_root) or {}
+    if file not in found:
+        raise Refused(f'No active shared resource file named {file}.')
+    path = _existing(path)
+    target = Path(hub_root) / ms.RESOURCES / file
+    with ms.lock(Path(hub_root) / ms.STORE):
+        text = with_host_path(target.read_bytes().decode('utf-8', errors='surrogateescape'),
+                              host, path)
+        target.write_bytes(text.encode('utf-8', errors='surrogateescape'))
+        hosts = parse_hosts_block(text.replace('\r\n', '\n'))
+        shared_copy.set_description(hub_root, file, _tagged(found[file][2], hosts))
+    return f'[HOST] {file}: {host} has it at {path}'
+
+
+def ignore_gap(hub_root, host, slug, file):
+    record = registry_path(hub_root, slug)
+    if not record.is_file():
+        raise Refused(f'{slug} is not a connected project.')
+    wanted = sorted(set(shared_copy.ignored_gaps(hub_root, slug)) | {f'{host}/{file}'})
+    raw = re.sub(r'^ignored_gaps:.*\n', '', ms.read_text(record), flags=re.M)
+    raw, n = re.subn(r'^(name:.*\n)', lambda m: f'{m.group(1)}ignored_gaps: {", ".join(wanted)}\n',
+                     raw, count=1, flags=re.M)
+    if not n:
+        raise Refused(f'{record.name} has no `name:` line to write after.')
+    ms.write_text(record, raw)
+    return f'[IGNORED] {slug}: {file} on {host}'
+
+
+def without_tool_path(text, tool):
+    """`text` with the tool's own path taken out: a file inside is named from the folder."""
+    forms = [tool]
+    home = str(Path.home())
+    if tool.casefold().startswith(home.casefold()):
+        forms.append('~' + tool[len(home):])
+    here = 'the path listed under `Hosts:`'
+    for form in forms:
+        pattern = r'[\\/]'.join(re.escape(p) for p in re.split(r'[\\/]', form.rstrip('\\/')))
+        text = re.sub(pattern + r'[\\/](?=[\w.])', '', text, flags=re.I)
+        text = re.sub(rf'`{pattern}[\\/]?`|{pattern}[\\/]?(?![\w-])', lambda m: here, text,
+                      flags=re.I)
+    return text
+
+
+# ---------------------------------------------------------------------------------------------
 # Share a memory note
 # ---------------------------------------------------------------------------------------------
 
@@ -209,7 +295,7 @@ def _declare_category(hub_root, category, defines=False):
 
 
 def share(hub_root, host, claude, slug, note, to, description=None, dry_run=False, use_git=True,
-          defines=False, essential=False):
+          defines=False, essential=False, tool_path=None, kind='tool'):
     """Move one memory note into shared_resources\\. Returns messages."""
     hub_root = Path(hub_root)
     projects = ms.connected_projects(hub_root, host)
@@ -222,14 +308,20 @@ def share(hub_root, host, claude, slug, note, to, description=None, dry_run=Fals
         raise Refused(f'There is no memory note {name} in {folder}.')
     head, body = read_note(source)
     body = ms.strip_stamp(body)
-    found_paths = find_absolute_paths(body)
-    if found_paths:
-        raise Refused('The note holds a path on this machine ('
-                      + ', '.join(t for _, t, _ in found_paths)
-                      + '). Reword it to name the thing only, or save it as a tool entry.')
     title, hook = index_entry(folder, name)
     title = _cell(title or Path(name).stem.replace('-', ' ').replace('_', ' ').capitalize())
     description = _cell(description or head.get('description', '').strip('"') or hook or title)
+    if tool_path:
+        tool_path = _existing(tool_path)
+        body, description = (without_tool_path(t, tool_path) for t in (body, description))
+    found_paths = find_absolute_paths(f'{body}\n{title}\n{description}')
+    if found_paths:
+        raise Refused('The note holds a path on this machine ('
+                      + ', '.join(t for _, t, _ in found_paths)
+                      + ('). Only one tool or folder fits an entry: reword or split the note.'
+                         if tool_path else
+                         '). If it is where a tool or folder is, share again with --tool-path and '
+                         'that folder; otherwise reword it to name the thing only.'))
     category = known_category(hub_root, to)
     file = re.sub(r'[^a-z0-9]+', '_', Path(name).stem.casefold()).strip('_') + '.md'
     catalog = hub_root / shared_copy.CATALOG
@@ -242,20 +334,25 @@ def share(hub_root, host, claude, slug, note, to, description=None, dry_run=Fals
     summary = (f'[SHARE] {title} -> {category}'
                + ('' if category in categories(hub_root) or category == ALWAYS_NAME
                   else ' (a new category)'))
+    if tool_path:
+        kind_lines = f'**Kind:** {kind}\n' + with_host_path(f'**Kind:** {kind}\n', host, tool_path
+                                                           ).split('\n', 1)[1]
+        description = _tagged(description, [host])
+    else:
+        kind, kind_lines = 'reference', '**Kind:** reference\n**Hosts:** any\n'
+    entry = f'# {title}\n\n{kind_lines}**Saved:** {_today()} from {slug} on {host}\n\n{body}\n'
     if dry_run:
-        return [summary, '(dry run: nothing written)']
+        return [summary, '(dry run: nothing written)'] + (['', entry] if tool_path else [])
     if use_git and ms.git_busy(hub_root):
         raise Refused(ms.git_busy(hub_root))
 
     store = hub_root / ms.STORE
-    entry = (f'# {title}\n\n**Kind:** reference\n**Hosts:** any\n'
-             f'**Saved:** {_today()} from {slug} on {host}\n\n{body}\n')
     messages = [summary]
     with ms.lock(store):
         ms.prepare_store(store)
         ms.write_text(target, entry)
         text = ms.read_text(catalog).rstrip('\n')
-        ms.write_text(catalog, f'{text}\n| {title} | reference | `{file}` | {category} |  | '
+        ms.write_text(catalog, f'{text}\n| {title} | {kind} | `{file}` | {category} |  | '
                                f'{description} | {_today()} |  |\n')
         if category != ALWAYS_NAME:
             _declare_category(hub_root, category, defines)
@@ -500,7 +597,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='command', required=True)
     for name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'core', 'online-check',
-                 'memories', 'originals', 'cloud'):
+                 'memories', 'originals', 'cloud', 'host', 'ignore'):
         p = sub.add_parser(name)
         if name in ('show', 'targets', 'share', 'follow', 'unfollow', 'subject', 'sync', 'core', 'cloud'):
             p.add_argument('--project', required=name not in ('show', 'core'))
@@ -517,6 +614,15 @@ def main():
             p.add_argument('--state', choices=('on', 'off'), required=True)
         if name == 'share':
             p.add_argument('--essential', choices=('yes', 'no'), default='no')
+        if name == 'share':
+            p.add_argument('--tool-path')
+            p.add_argument('--kind', choices=('tool', 'reference'), default='tool')
+        if name in ('host', 'ignore'):
+            p.add_argument('file')
+        if name == 'host':
+            p.add_argument('--path', required=True)
+        if name == 'ignore':
+            p.add_argument('--project', required=True)
         if name == 'core':
             p.add_argument('action', choices=('list', 'add', 'remove'))
             p.add_argument('file', nargs='?')
@@ -537,7 +643,8 @@ def main():
                 raise Refused('Sync is off on this machine.')
             lines = share(hub_root, host, claude, args.project, args.note, args.to,
                           args.description, args.dry_run,
-                          defines=args.defines == 'yes', essential=args.essential == 'yes')
+                          defines=args.defines == 'yes', essential=args.essential == 'yes',
+                          tool_path=args.tool_path, kind=args.kind)
         elif args.command in ('follow', 'unfollow', 'subject', 'sync'):
             if args.command == 'sync':
                 set_project_sync(hub_root, args.project, args.state == 'on')
@@ -564,6 +671,18 @@ def main():
             else:
                 lines = [online_check(hub_root, args.category, args.state == 'on')]
             _publish(hub_root, host, [ms.RESOURCES], f'shared resources: {args.command}', lines)
+        elif args.command == 'host':
+            lines = [add_host(hub_root, host, args.file, args.path)]
+            if ms.switched_on(config):
+                folders = {s: ms.memory_folder(p, claude)
+                           for s, p in ms.connected_projects(hub_root, host).items()}
+                lines += ms.run_sync(hub_root, host, claude, folders, push=False)
+            _publish(hub_root, host, [ms.RESOURCES], f'shared resources: {args.file} on a new machine',
+                     lines)
+        elif args.command == 'ignore':
+            lines = [ignore_gap(hub_root, host, args.project, args.file)]
+            _publish(hub_root, host, [f'consumers/{args.project}.md'],
+                     f'sharing: ignore ({args.project})', lines)
         elif args.command == 'cloud':
             record = hub_root / ms.STORE / '.state' / f'cloud-{args.project}'
             ms.write_text(record, '')

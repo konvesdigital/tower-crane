@@ -253,12 +253,11 @@ time — also run automatically as `setup_machine.md` Step 8a on a newly connect
    drift), then treat it as `[UNREGISTERED]` below.
 3. For every `[UNREGISTERED]` hit (including one just migrated): ask whether this host wants/has
    this entry. **Yes** — ask for the real path on **this** machine specifically (never assume it
-   matches another host's path), confirm it exists on disk, then write a new `hosts.<this host>`
-   entry into that entry's own `Hosts:` block, and update the host tag at the start of its
-   `CATALOG.md` row's `Description` to match (`templates\shared_resources.md`, "Host tag in the
-   catalog row"). **No** — leave it unregistered; this pass re-asks
+   matches another host's path), then run `<python_launcher> toolkit/scripts/sharing.py host
+   <entry file> --path "<path>"`, which checks it exists, writes the `Hosts:` block and the catalog
+   row's host tag, and commits and pushes. **No** — leave it unregistered; this pass re-asks
    next time it's run (no suppression marker — on-demand, not run automatically every session).
-4. One combined propagation commit+push against the hub's own outer repo, scoped to
+4. For the step 2 edits only (`host` commits its own), one combined propagation commit+push against the hub's own outer repo, scoped to
    `shared_resources\` (`templates\shared_resources.md`'s "Every write here ends with the same
    propagation step") — not one commit per entry.
 5. Close with exactly this line: `Register host: <n> registered | <n> declined | <n> self-contained`.
