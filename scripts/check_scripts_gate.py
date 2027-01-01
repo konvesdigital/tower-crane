@@ -25,20 +25,21 @@ ALLOWED_DIR_PREFIXES = ('hooks/', 'scripts/', 'agents/')
 
 
 def git(args):
-    return subprocess.run(['git', '-C', str(SHARED_ROOT)] + args, capture_output=True, text=True)
+    return subprocess.run(['git', '-C', str(SHARED_ROOT)] + args, capture_output=True, encoding='utf-8', errors='replace')
 
 
 def changed_python_files(base_sha, head_sha):
-    proc = git(['diff', '--name-status', '-M', '-C', f'{base_sha}..{head_sha}'])
+    proc = git(['diff', '--name-status', '-z', '-M', '-C', f'{base_sha}..{head_sha}'])
+    fields = iter(proc.stdout.split('\0'))
     out = []
-    for line in proc.stdout.splitlines():
-        if not line.strip():
+    for status in fields:
+        if not status:
             continue
-        parts = line.split('\t')
-        status = parts[0]
+        path = next(fields)
+        if status.startswith(('R', 'C')):
+            path = next(fields)  # old name, then new name
         if status.startswith('D'):
             continue
-        path = parts[2] if status.startswith(('R', 'C')) and len(parts) >= 3 else parts[-1]
         norm = path.replace('\\', '/')
         if norm.endswith('.py') and norm.startswith(ALLOWED_DIR_PREFIXES):
             out.append(norm)
@@ -52,6 +53,7 @@ def main():
     parser.add_argument('--base-sha', required=True)
     parser.add_argument('--head-sha', default='HEAD')
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
     print("=== check_scripts_gate.py ===")
     print(f"comparing {args.base_sha}..{args.head_sha}")
@@ -75,7 +77,8 @@ def main():
         for rel in files:
             full = SHARED_ROOT / rel
             proc = subprocess.run([sys.executable, str(hook_script), str(full)],
-                                   capture_output=True, text=True)
+                                   capture_output=True, encoding='utf-8', errors='replace',
+                                   env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
             if proc.returncode == 2:
                 ok = False
                 print(f"[FAIL] {rel}")

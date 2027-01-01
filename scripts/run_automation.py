@@ -51,21 +51,20 @@ CLAUDE_TIMEOUT_SECONDS = 20 * 60
 # --- small git helpers ---------------------------------------------------------------------
 def _git(args, cwd=SHARED_ROOT, check=True):
     return subprocess.run(['git', '-C', str(cwd)] + args,
-                           capture_output=True, text=True, check=check)
+                           capture_output=True, encoding='utf-8', errors='replace', check=check)
 
 
 def _changed_paths():
     """Both modified-tracked and new-untracked files inside toolkit\\."""
-    proc = _git(['status', '--porcelain'])
+    # -z: without it git quotes a name with a space or a non-ASCII character, which `add` rejects.
+    fields = iter(_git(['status', '--porcelain', '-z']).stdout.split('\0'))
     paths = []
-    for line in proc.stdout.splitlines():
-        if not line.strip():
+    for entry in fields:
+        if not entry:
             continue
-        # porcelain format: XY <path>  (renames: XY old -> new - take the new path)
-        p = line[3:].strip()
-        if ' -> ' in p:
-            p = p.split(' -> ', 1)[1]
-        paths.append(p.replace('\\', '/'))
+        paths.append(entry[3:])  # "XY <path>"
+        if 'R' in entry[:2] or 'C' in entry[:2]:
+            next(fields)  # a rename's old name follows as its own field
     return paths
 
 

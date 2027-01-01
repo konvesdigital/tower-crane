@@ -168,6 +168,82 @@ def test_empty_folder(tmp):
           git(work, 'status', '--porcelain').stdout)
 
 
+NARROW = 'shot 3\u202fPM.txt'  # git C-quotes a name like this unless asked for -z
+
+
+def test_non_ascii(tmp):
+    bare, work = make_pair(tmp)
+    git(work, 'config', 'core.quotepath', 'true')
+    commit_file(work, NARROW)
+    git(work, 'push', 'origin', 'main')
+    (work / 'new.txt').write_text('n')
+    (work / 'a.txt').write_text('edited')
+    r = gp.publish(work, message='inc', stage_tracked=True, include=['new.txt'])
+    check('include beside a non-ASCII tracked file', r.status == 'committed-pushed', r)
+    check('include leaves nothing behind', git(work, 'status', '--porcelain').stdout == '',
+          git(work, 'status', '--porcelain').stdout)
+    (work / 'd').mkdir()
+    commit_file(work / 'd', 'caf\u00e9.txt')
+    (work / 'd' / 'caf\u00e9.txt').write_text('edited')
+    (work / 'd' / 'new.txt').write_text('n')
+    r = gp.publish(work, message='dir', paths=['d'])
+    check('scoped folder holding a non-ASCII name', r.status == 'committed-pushed', r)
+    check('folder leaves nothing behind', git(work, 'status', '--porcelain').stdout == '',
+          git(work, 'status', '--porcelain').stdout)
+
+
+def test_nothing_named(tmp):
+    bare, work = make_pair(tmp)
+    (work / 'a.txt').write_text('edited')
+    for label, paths in (('no paths', None), ('empty paths', [])):
+        r = gp.publish(work, message='m', paths=paths)
+        check(f'{label}: nothing committed', r.status == 'noop' and not r.committed, r)
+        check(f'{label}: nothing staged', not gp.has_staged(work))
+
+
+def test_long_lists(tmp):
+    bare, work = make_pair(tmp)
+    (work / 'many').mkdir()
+    names = [f'many/a_reasonably_long_file_name_for_the_length_test_{i:04d}.txt' for i in range(700)]
+    for n in names:
+        (work / n).write_text('x')
+    r = gp.publish(work, message='many', stage_tracked=True, include=names,
+                   gate=lambda repo: (False, 'no'))
+    check('long include list: gate unstages', r.status == 'blocked' and not gp.has_staged(work), r)
+    r = gp.publish(work, message='many', stage_tracked=True, include=names)
+    check('long include list commits', r.status == 'committed-pushed', r)
+    for n in names:
+        (work / n).unlink()
+    r = gp.publish(work, message='gone', paths=['many'])
+    check('large folder deletion commits', r.status == 'committed-pushed', r)
+
+
+def test_add_failure(tmp):
+    bare, work = make_pair(tmp)
+    (work / 'z.txt').write_text('z')
+    (work / '.git' / 'index.lock').write_text('')
+    r = gp.publish(work, message='z', paths=['z.txt'])
+    check('failed git add is reported', r.status == 'commit-failed' and 'git add' in r.message, r)
+    r = gp.publish(work, message='z', stage_tracked=True)
+    check('failed git add -u is reported', r.status == 'commit-failed' and not r.ok, r)
+
+
+def test_ignored_folder(tmp):
+    bare, work = make_pair(tmp)
+    (work / 'ig').mkdir()
+    (work / 'ig' / 'kept.txt').write_text('k')
+    (work / '.gitignore').write_text('ig/\n')
+    git(work, 'add', '-f', 'ig/kept.txt', '.gitignore')
+    git(work, 'commit', '-m', 'tracked inside an ignored folder')
+    git(work, 'push', 'origin', 'main')
+    (work / 'ig' / 'kept.txt').write_text('edited')
+    r = gp.publish(work, message='k', paths=['ig/kept.txt'])
+    check('tracked file in an ignored folder', r.status == 'committed-pushed', r)
+    (work / 'ig' / 'kept.txt').write_text('again')
+    r = gp.publish(work, message='k2', paths=['ig'])
+    check('the ignored folder itself', r.status == 'committed-pushed', r)
+
+
 def test_commit_scoped_wrapper(tmp):
     import config_lib
     bare, work = make_pair(tmp)
@@ -251,7 +327,8 @@ def test_check_unpushed(tmp):
 def main():
     test_classifier()
     for fn in (test_basic, test_stranded_retry, test_check_readonly, test_behind_and_diverged,
-               test_gate, test_no_remote, test_scope_and_deleted, test_empty_folder, test_commit_scoped_wrapper, test_fork_branch, test_check_unpushed):
+               test_gate, test_no_remote, test_scope_and_deleted, test_empty_folder, test_non_ascii, test_nothing_named,
+               test_long_lists, test_add_failure, test_ignored_folder, test_commit_scoped_wrapper, test_fork_branch, test_check_unpushed):
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 fn(tmp)

@@ -533,7 +533,7 @@ def pull_hub(hub_root, fetch=True):
     merge = _git(hub_root, 'merge', '--no-edit', f'origin/{branch}')
     if merge.returncode == 0:
         return []
-    clashes = _git(hub_root, 'diff', '--name-only', '--diff-filter=U').stdout.split('\n')
+    clashes = _git(hub_root, 'diff', '--name-only', '-z', '--diff-filter=U').stdout.split('\0')
     clashes = [c for c in clashes if c]
     if not clashes or any(not c.startswith((STORE + '/', RESOURCES + '/')) for c in clashes):
         _git(hub_root, 'merge', '--abort')

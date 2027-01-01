@@ -1097,14 +1097,16 @@ def scoped_status_paths(repo_path, candidate_paths):
     if not (repo_path / '.git').is_dir():
         return []
     result = subprocess.run(
-        ['git', '-C', str(repo_path), 'status', '--porcelain', '--'] + list(candidate_paths),
-        capture_output=True, text=True)
+        ['git', '-C', str(repo_path), 'status', '--porcelain', '-z', '--'] + list(candidate_paths),
+        capture_output=True, encoding='utf-8', errors='replace')
+    fields = iter(result.stdout.split('\0'))
     paths = []
-    for line in result.stdout.splitlines():
-        p = line[3:].strip()  # porcelain: "XY <path>" (or "XY <path> -> <path>" for a rename)
-        if ' -> ' in p:
-            p = p.split(' -> ', 1)[1]
-        paths.append(p)
+    for entry in fields:
+        if not entry:
+            continue
+        paths.append(entry[3:])  # "XY <path>", unquoted because of -z
+        if 'R' in entry[:2] or 'C' in entry[:2]:
+            next(fields)  # a rename's old name follows as its own field
     return paths
 
 
@@ -1210,7 +1212,7 @@ def _reconcile_diverged_push(consumer_path, message, log, config, imports, share
 
     def _git(git_args):
         return subprocess.run(['git', '-C', str(consumer_path)] + git_args,
-                               capture_output=True, text=True)
+                               capture_output=True, encoding='utf-8', errors='replace')
 
     if _git(['fetch', 'origin']).returncode != 0:
         return None
@@ -1239,8 +1241,8 @@ def _reconcile_diverged_push(consumer_path, message, log, config, imports, share
     # Every commit that exists only here is about to be discarded by the reset below. A run now
     # also publishes commits that were stranded by an earlier failed push, so those may include
     # work that is not regenerable: refuse unless the local-only side is confined to the same paths.
-    local_changed = [f for f in _git(['diff', '--name-only', f'{merge_base}..HEAD'])
-                      .stdout.splitlines() if f.strip()]
+    local_changed = [f for f in _git(['diff', '--name-only', '-z', f'{merge_base}..HEAD'])
+                      .stdout.split('\0') if f]
     local_outside = [f for f in local_changed if not _consumer_owned_prefix_match(f)]
     if local_outside:
         if log:
@@ -1248,8 +1250,8 @@ def _reconcile_diverged_push(consumer_path, message, log, config, imports, share
                 f"{', '.join(local_outside)}, outside Tower-Crane-owned paths - needs a human merge.")
         return None
 
-    origin_changed = [f for f in _git(['diff', '--name-only', f'{merge_base}..origin/{branch}'])
-                       .stdout.splitlines() if f.strip()]
+    origin_changed = [f for f in _git(['diff', '--name-only', '-z', f'{merge_base}..origin/{branch}'])
+                       .stdout.split('\0') if f]
     outside = [f for f in origin_changed if not _consumer_owned_prefix_match(f)]
     if outside:
         if log:

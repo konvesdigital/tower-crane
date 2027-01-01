@@ -185,7 +185,8 @@ def report(level, message):
 
 
 def git(shared_root, args):
-    return subprocess.run(['git', '-C', str(shared_root)] + args, capture_output=True, text=True)
+    # UTF-8, not the Windows default: that decodes invisible characters into harmless-looking ones.
+    return subprocess.run(['git', '-C', str(shared_root)] + args, capture_output=True, encoding='utf-8', errors='replace')
 
 
 def _diff_target(base_sha, head_sha):
@@ -197,33 +198,59 @@ def _diff_target(base_sha, head_sha):
     return [f'{base_sha}..{head_sha}']
 
 
+def diff_added_lines(shared_root, range_args, path):
+    """The lines `git diff` adds to `path`, without their '+'. Every content check reads through
+    this. Lines are split only at '\n', as git does: str.splitlines() and text mode also break at
+    a lone carriage return, a form feed or U+2028, and the text after the break then has no '+'.
+    File headers are told apart by position, since added text can itself start with '++'."""
+    proc = subprocess.run(
+        ['git', '-C', str(shared_root), '--literal-pathspecs', 'diff', '--no-color',
+         '--no-ext-diff', '--no-textconv'] + range_args + ['--', path], capture_output=True)
+    added, in_hunk = [], False
+    for line in proc.stdout.decode('utf-8', errors='replace').split('\n'):
+        if line.startswith('diff --git '):
+            in_hunk = False
+        elif line.startswith('@@'):
+            in_hunk = True
+        elif in_hunk and line.startswith('+'):
+            added.append(line[1:].removesuffix('\r'))
+    return added
+
+
 def changed_files(shared_root, base_sha, head_sha):
     """Returns a list of (status, path) for every added/modified/renamed/copied file, path is the
     file's path AT HEAD (the new path, for renames/copies). Deletions are excluded - nothing to
     classify about a file that's gone."""
-    proc = git(shared_root, ['diff', '--name-status', '-M', '-C'] + _diff_target(base_sha, head_sha))
+    # -z: without it git quotes a non-ASCII name, and no check below recognizes the quoted form.
+    proc = git(shared_root, ['diff', '--name-status', '-z', '-M', '-C']
+               + _diff_target(base_sha, head_sha))
+    fields = iter(proc.stdout.split('\0'))
     out = []
-    for line in proc.stdout.splitlines():
-        if not line.strip():
+    for status in fields:
+        if not status:
             continue
-        parts = line.split('\t')
-        status = parts[0]
-        if status.startswith('D'):
-            continue
-        if status.startswith(('R', 'C')) and len(parts) >= 3:
-            out.append((status, parts[2]))
-        elif len(parts) >= 2:
-            out.append((status, parts[1]))
+        path = next(fields)
+        if status.startswith(('R', 'C')):
+            path = next(fields)  # old name, then new name
+        if not status.startswith('D'):
+            out.append((status, path))
     return out
 
 
 def binary_paths(shared_root, base_sha, head_sha):
-    proc = git(shared_root, ['diff', '--numstat'] + _diff_target(base_sha, head_sha))
+    proc = git(shared_root, ['diff', '--numstat', '-z'] + _diff_target(base_sha, head_sha))
+    fields = iter(proc.stdout.split('\0'))
     out = set()
-    for line in proc.stdout.splitlines():
-        parts = line.split('\t')
-        if len(parts) >= 3 and parts[0] == '-' and parts[1] == '-':
-            out.add(parts[2])
+    for entry in fields:
+        parts = entry.split('\t', 2)
+        if len(parts) < 3:
+            continue
+        path = parts[2]
+        if not path:  # a rename: old and new names follow as their own fields
+            next(fields)
+            path = next(fields)
+        if parts[0] == '-' and parts[1] == '-':
+            out.add(path)
     return out
 
 
@@ -319,9 +346,7 @@ def check_disguised_code(shared_root, files, base_sha, head_sha):
             continue  # already-recognized code, not "disguised"
         if norm.startswith(WORKFLOW_DIR_PREFIX):
             continue  # legitimately embeds shell in `run:` blocks
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        added_lines = [l[1:] for l in proc.stdout.splitlines()
-                       if l.startswith('+') and not l.startswith('+++')]
+        added_lines = diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path)
         for line in added_lines:
             lower = line.lower()
             for token in DISGUISED_CODE_TOKENS:
@@ -347,11 +372,8 @@ def check_invisible_unicode(shared_root, files, base_sha, head_sha):
     hits = []
     for status, path in files:
         norm = path.replace('\\', '/')
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        for line in proc.stdout.splitlines():
-            if not line.startswith('+') or line.startswith('+++'):
-                continue
-            for ch in line[1:]:
+        for line in diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path):
+            for ch in line:
                 if _is_invisible_char(ch):
                     hits.append((norm, f'U+{ord(ch):04X}'))
     if not hits:
@@ -379,11 +401,7 @@ def check_python_capability_creep(shared_root, files, base_sha, head_sha):
         ext = PurePosixPath(norm).suffix.lower()
         if ext != PY_EXT or not norm.startswith(ALLOWED_PY_DIR_PREFIXES):
             continue
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        for line in proc.stdout.splitlines():
-            if not line.startswith('+') or line.startswith('+++'):
-                continue
-            content = line[1:]
+        for content in diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path):
             lower = content.lower()
             for token in CAPABILITY_CREEP_TOKENS:
                 if token in lower:
@@ -480,11 +498,7 @@ def check_outgoing_host_id(shared_root, files, base_sha, head_sha):
     hits = []
     for status, path in files:
         norm = path.replace('\\', '/')
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        for line in proc.stdout.splitlines():
-            if not line.startswith('+') or line.startswith('+++'):
-                continue
-            content = line[1:]
+        for content in diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path):
             for host in hosts:
                 if host in content:
                     hits.append((norm, host, content.strip()))
@@ -512,11 +526,7 @@ def check_outgoing_private_content(shared_root, files, base_sha, head_sha):
     hits = []
     for status, path in files:
         norm = path.replace('\\', '/')
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        for line in proc.stdout.splitlines():
-            if not line.startswith('+') or line.startswith('+++'):
-                continue
-            content = line[1:]
+        for content in diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path):
             for sig in signals:
                 if sig in content:
                     hits.append((norm, sig, content.strip()))
@@ -557,11 +567,7 @@ def check_outgoing_name_fragments(shared_root, files, base_sha, head_sha):
     hits = []
     for status, path in files:
         norm = path.replace('\\', '/')
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        for line in proc.stdout.splitlines():
-            if not line.startswith('+') or line.startswith('+++'):
-                continue
-            content = line[1:]
+        for content in diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path):
             lower = content.lower()
             for frag in fragments:
                 if frag in lower:
@@ -583,11 +589,7 @@ def check_generic_absolute_paths(shared_root, files, base_sha, head_sha):
     hits = []
     for status, path in files:
         norm = path.replace('\\', '/')
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        for line in proc.stdout.splitlines():
-            if not line.startswith('+') or line.startswith('+++'):
-                continue
-            content = line[1:]
+        for content in diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path):
             for m in ABS_PATH_RE.finditer(content):
                 seg = m.group(1).strip('<>')
                 if seg.lower() in PLACEHOLDER_SEGMENTS:
@@ -608,9 +610,7 @@ def check_outer_repo_references(shared_root, files, base_sha, head_sha):
     hits = []
     for status, path in files:
         norm = path.replace('\\', '/')
-        proc = git(shared_root, ['diff'] + _diff_target(base_sha, head_sha) + ['--', path])
-        added = [line[1:] for line in proc.stdout.splitlines()
-                 if line.startswith('+') and not line.startswith('+++')]
+        added = diff_added_lines(shared_root, _diff_target(base_sha, head_sha), path)
         # Rejoin adjacent string literals ("design\\" newline "name.md") and unescape doubled
         # backslashes so a citation split across source lines is matched as one path.
         text = re.sub(r'(["\'])[ \t]*\n[ \t]*[rbfRBF]?\1', '', '\n'.join(added)).replace('\\\\', '\\')
@@ -643,6 +643,7 @@ def main():
                               "compare base-sha against the on-disk working tree instead (staged + "
                               "unstaged; see module docstring).")
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
     shared_root = _resolve_shared_root()
 

@@ -72,12 +72,19 @@ class Result:
         return f'Result({self})'
 
 
-def _git(repo, args, extra_env=None):
+def _git(repo, args, extra_env=None, input=None):
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0'}
     if extra_env:
         env.update(extra_env)
     return subprocess.run(['git', '-C', str(repo)] + args, capture_output=True,
-                          encoding='utf-8', errors='replace', env=env)
+                          encoding='utf-8', errors='replace', env=env, input=input)
+
+
+def _git_on(repo, args, paths):
+    """_git for `add` / `commit` / `reset` on a list of paths, handed over on stdin: a long list on
+    the command line overruns the Windows length limit and the process never starts."""
+    return _git(repo, args + ['--pathspec-from-file=-', '--pathspec-file-nul'],
+                input='\0'.join(paths))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -188,15 +195,28 @@ def ahead_behind(repo, branch, remote='origin'):
     return (int(total) if total.isdigit() else 0), 0
 
 
+def _listed(repo, which, path):
+    """Files git lists under `path`, unquoted: `--cached` (tracked) or `--others` (new, not ignored)."""
+    flags = ['--others', '--exclude-standard'] if which == '--others' else [which]
+    return [f for f in _git(repo, ['ls-files', '-z'] + flags + ['--', path]).stdout.split('\0') if f]
+
+
 def _addable(repo, paths):
-    """Paths `git add` and `git commit --only` can safely be pointed at. Either stops on a pathspec
-    that matches no file, a folder left empty included, so union what git tracks with the paths
-    holding a file git would add (a tracked-but-deleted path still stages its deletion)."""
-    tracked = _git(repo, ['ls-files', '--'] + paths).stdout.splitlines()
-    new = _git(repo, ['ls-files', '-z', '--others', '--exclude-standard', '--'] + paths
-               ).stdout.split('\0')
-    holding = [p for p in paths if any(include_matches(f, normalize_include(p)) for f in new if f)]
-    return sorted(set(tracked) | set(holding))
+    """(scope, tracked, new) for the caller's `paths`. git stops on a pathspec that matches no file,
+    a folder left empty included, so `scope` keeps an entry only if git tracks something there or
+    would add something there. `tracked` entries are staged with `add -u` and `new` files by name:
+    a plain `add` of a tracked file inside an ignored folder stages it but exits non-zero. No paths
+    means nothing: `ls-files` with no pathspec would list the whole repo."""
+    scope, tracked, new = [], [], []
+    for p in paths:
+        has_tracked = bool(_listed(repo, '--cached', p))
+        found = _listed(repo, '--others', p)
+        if has_tracked:
+            tracked.append(p)
+        if has_tracked or found:
+            scope.append(p)
+        new += found
+    return scope, tracked, new
 
 
 def _push(repo, branch, remote='origin'):
@@ -261,13 +281,20 @@ def publish(repo, message=None, paths=None, stage_tracked=False, include=None, g
                           + (made.stderr.strip() or made.stdout.strip()))
 
     staged_here = []
-    addable = _addable(repo, list(paths or []))
-    add_paths = addable + [p for p in (include or [])]
-    if add_paths:
-        _git(repo, ['add', '--'] + add_paths)
-        staged_here = add_paths
+    addable, tracked, new = _addable(repo, list(paths or []))
+    for args, group in ((['add', '-u'], tracked), (['add'], new + list(include or []))):
+        if not group:
+            continue
+        added = _git_on(repo, args, group)
+        if added.returncode != 0:
+            return Result('commit-failed', 'git add failed: '
+                          + (added.stderr.strip() or added.stdout.strip()))
+        staged_here += group
     if stage_tracked:
-        _git(repo, ['add', '-u'])
+        added = _git(repo, ['add', '-u'])
+        if added.returncode != 0:
+            return Result('commit-failed', 'git add -u failed: '
+                          + (added.stderr.strip() or added.stdout.strip()))
 
     # A purely scoped call (paths only) looks at and commits ONLY those paths, so something the
     # user pre-staged elsewhere in the repo is never swept into a tool-authored commit.
@@ -277,7 +304,8 @@ def publish(repo, message=None, paths=None, stage_tracked=False, include=None, g
                  + list(paths)).stdout.split('\0') if paths else [])
     scope = (sorted(set(addable) | set(filter(None, gone)))
              if (paths is not None and not stage_tracked and not include) else None)
-    staged = has_staged(repo, scope)
+    # Asked about the caller's own `paths`, not `scope`: `diff` takes no pathspec file.
+    staged = has_staged(repo, None if scope is None else list(paths))
     origin = has_origin(repo, remote)
     branch = current_branch(repo)
 
@@ -297,14 +325,15 @@ def publish(repo, message=None, paths=None, stage_tracked=False, include=None, g
         ok, text = gate(repo)
         if not ok:
             if staged_here:
-                _git(repo, ['reset', '-q', '--'] + staged_here)
+                _git_on(repo, ['reset', '-q'], staged_here)
             return Result('blocked', text, ahead=ahead, behind=behind)
 
     committed = False
     if staged:
         if not message:
             return Result('commit-failed', 'no commit message given')
-        commit = _git(repo, ['commit', '-m', message] + (['--only', '--'] + scope if scope else []))
+        commit = (_git_on(repo, ['commit', '-m', message, '--only'], scope) if scope
+                  else _git(repo, ['commit', '-m', message]))
         if commit.returncode != 0:
             return Result('commit-failed', (commit.stderr.strip() or commit.stdout.strip()))
         committed = True

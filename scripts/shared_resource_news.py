@@ -47,8 +47,8 @@ def news(hub_root, project_root, followed, since):
     current = head(hub_root)
     if not since or not current or since == current:
         return []
-    diff = git_publish._git(hub_root, ['diff', '--name-only', since, current, '--', FOLDER])
-    changed = {Path(p).name for p in diff.stdout.splitlines()}
+    diff = git_publish._git(hub_root, ['diff', '--name-only', '-z', since, current, '--', FOLDER])
+    changed = {Path(p).name for p in diff.stdout.split('\0') if p}
     now = catalog_rows(git_publish._git(hub_root, ['show', f'{current}:{CATALOG}']).stdout)
     before = catalog_rows(git_publish._git(hub_root, ['show', f'{since}:{CATALOG}']).stdout)
     stubs = _stubs(project_root)

@@ -144,7 +144,7 @@ def write_utf8(path, content):
 
 def _git(args, check=True):
     return subprocess.run(['git', '-C', str(SHARED_ROOT)] + args,
-                           capture_output=True, text=True, check=check)
+                           capture_output=True, encoding='utf-8', errors='replace', check=check)
 
 
 def _is_dirty():
@@ -313,7 +313,8 @@ def run_file_surface_check(base_sha, target_sha, cfg):
     script = SHARED_ROOT / 'scripts' / 'check_file_surface.py'
     proc = subprocess.run(
         [cfg['python_launcher'], str(script), '--base-sha', base_sha, '--head-sha', target_sha],
-        capture_output=True, text=True,
+        capture_output=True, encoding='utf-8', errors='replace',
+        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
     )
     return proc.returncode == 0, proc.stdout + proc.stderr
 
@@ -621,6 +622,8 @@ def main():
                               "for a consumer session where none of --notify's hub-only fix verbs "
                               "are reachable. Ignored by every other flag.")
     args = parser.parse_args()
+    # The diff shown to the user can hold any character; the Windows default cannot print it.
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
     cfg = get_shared_config(SHARED_ROOT)
 

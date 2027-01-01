@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_file_surface import diff_added_lines  # noqa: E402
 from check_standing_constraints import extract_section  # noqa: E402  (path insert above)
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
@@ -62,7 +63,7 @@ def report(level, message):
 
 
 def git(args):
-    return subprocess.run(['git', '-C', str(SHARED_ROOT)] + args, capture_output=True, text=True)
+    return subprocess.run(['git', '-C', str(SHARED_ROOT)] + args, capture_output=True, encoding='utf-8', errors='replace')
 
 
 def show(ref, path):
@@ -71,8 +72,8 @@ def show(ref, path):
 
 
 def touched_gated_files(base_sha, head_sha):
-    proc = git(['diff', '--name-only', f'{base_sha}..{head_sha}', '--'] + ALL_GATED_FILES)
-    touched = set(proc.stdout.splitlines())
+    proc = git(['diff', '--name-only', '-z', f'{base_sha}..{head_sha}', '--'] + ALL_GATED_FILES)
+    touched = set(proc.stdout.split('\0'))
     return [f for f in ALL_GATED_FILES if f in touched]
 
 
@@ -176,9 +177,7 @@ SUSPECT_TOKENS = [
 def check_capability_vs_content(base_sha, head_sha, touched_files):
     hits = []
     for path in touched_files:
-        proc = git(['diff', f'{base_sha}..{head_sha}', '--', path])
-        added_lines = [l[1:] for l in proc.stdout.splitlines()
-                       if l.startswith('+') and not l.startswith('+++')]
+        added_lines = diff_added_lines(SHARED_ROOT, [f'{base_sha}..{head_sha}'], path)
         for line in added_lines:
             lower = line.lower()
             for token in SUSPECT_TOKENS:
@@ -246,6 +245,7 @@ def main():
                          help="Name of the environment variable holding the PR body (default: PR_BODY). "
                               "Never pass PR body text as a CLI argument - see module docstring.")
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
     print("=== check_agents_pr_gate.py ===")
     print(f"comparing {args.base_sha}..{args.head_sha}")
